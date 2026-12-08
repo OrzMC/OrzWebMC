@@ -119,10 +119,25 @@ YouTube 补充：创建直播时选「串流」而不是「网络摄像头」；
 
 ### 5.2 YouTube
 
-1. YouTube Studio → **创建 → 开始直播**（选「串流」）→ 进入「直播设置」；
-2. 复制 **串流密钥**（Stream key）；
-3. webmc 弹窗选「YouTube 直播」，粘贴密钥；
-4. 服务端使用 `rtmps://a.rtmps.youtube.com/live2/<key>`（443 端口），默认 1080p30。
+新版 Studio 的用词容易误会，对照如下：
+
+| Studio 界面上的名字 | 实际是什么 | 要不要填进 webmc |
+|---|---|---|
+| **直播码**（顶部下拉框 `Default (RTMP …)` + 复制按钮） | **就是串流密钥（Stream key）**，不再明文显示 | ✅ **只填这个** |
+| 直播网址 `rtmp://a.rtmp.youtube.com/live2` | 推流服务器地址 | ❌ 不用填（服务端已内置） |
+| 备用服务器网址 `rtmp://b.rtmp.youtube.com/live2?backup=1` | 备用入口 | ❌ 不用填 |
+
+取密钥的步骤：
+
+1. YouTube Studio → **创建 → 开始直播**（选「串流」）；
+2. 顶部「直播码」下拉里选中一个（如 `Default (RTMP)`）；没有就点下拉里的 **「新建直播码 / 新建串流密钥」**；
+3. 点「直播码」**右侧的复制图标**（刷新按钮右边那个叠方块按钮）→ 剪贴板里就是完整密钥，
+   形如 `abcd-1234-efgh-5678`（4 组）；
+4. 粘到 webmc 弹窗的「串流密钥」里，平台选「YouTube 直播」；
+5. 服务端会拼成 `rtmps://a.rtmps.youtube.com/live2/<key>`（443，RTMPS）。
+
+> 新版 Studio 不再显示明文密钥，只能复制；想换一把就点「新建直播码」，旧的可删除。
+> 直播设置里的「视频流延迟」选**低延迟**即可（平台侧延迟，不影响推流参数）。
 
 > **实测（2026-12-08）**：用**故意错误的密钥**直连 YouTube，服务端能完成 TLS、simple handshake、
 > `connect` 与 `createStream`（均收到 `_result`），随后在 `publish` 后被对端关闭——这是 YouTube 对无效/过期
