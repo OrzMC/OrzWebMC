@@ -310,11 +310,14 @@ ffplay -autoexit /tmp/audio-check.flv
 
 ## 11. 局域网访问（调试用）
 
-**根目录服务本身默认就监听全部网卡**：`WEBMC_HOST` 缺省 `0.0.0.0`。
+**根目录服务本身默认就监听全部网卡**：`WEBMC_HOST` 缺省 `0.0.0.0`。只在本机推流时建议显式绑回环（更安全，
+局域网也访问不到），浏览器照旧用 `http://127.0.0.1:8300`（localhost 算安全上下文，声音可用）：
 
 ```bash
-netstat -ano | grep :8300     # 期望 0.0.0.0:8300 LISTENING
-# 注意：Ktor 启动日志会打印 "Responding at http://127.0.0.1:8300"，那只是日志，实际绑的是 0.0.0.0
+WEBMC_HOST=127.0.0.1 ./build/install/orzmc-webmc/bin/orzmc-webmc
+
+netstat -ano | grep :8300   # 0.0.0.0:8300（默认）或 127.0.0.1:8300（显式绑回环）
+# 注意：Ktor 启动日志会打印 "Responding at http://127.0.0.1:8300"，那只是日志，不代表绑定地址
 ```
 
 需要放行端口（Windows，管理员 PowerShell；仅对专用网络生效）：
@@ -328,8 +331,8 @@ New-NetFirewallRule -DisplayName "OrzWebMC 8300" -Direction Inbound `
 
 两个坑：
 
-1. **Docker 部署**：`docker-compose.yml` 默认已是 `"8300:8300"`（局域网可访问）；
-   公网机器请改回 `"127.0.0.1:8300:8300"` 只给反代。
+1. **Docker 部署**：`docker-compose.yml` 默认 `"127.0.0.1:8300:8300"`（本机用，最安全）；
+   局域网访问改成 `"8300:8300"` 并在防火墙放行 8300。
 2. **音频模式在局域网 HTTP 下不可用**：`getDisplayMedia` 需要安全上下文（`localhost` 或 HTTPS）。
    用 `http://192.168.x.x:8300` 打开时，弹窗会提示并只允许「游戏画面」模式（无声音）。
    要局域网里也能带声音，用 Caddy + 内网证书（或 `mkcert`）套一层 HTTPS。
