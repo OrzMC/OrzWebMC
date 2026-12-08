@@ -87,16 +87,39 @@
 
 ## 5. 平台配置
 
+### 5.0 凭据怎么拿（B 站 / YouTube）
+
+两家的「串流密钥」都是**一次性的开播凭据**：不要 commit、不要贴进 issue；webmc 只在内存里用一次，不落盘、不写日志。
+
+| | B 站 | YouTube |
+|---|---|---|
+| 入口 | <https://link.bilibili.com/p/center/index#/my-room/start-live>（直播中心 → 我的直播间 → 开播设置） | YouTube Studio → 右上角「创建」→「开始直播」→ 右侧「串流」 |
+| 前置条件 | 账号实名认证 + 开通直播（手机绑定）；无需粉丝量 | 频道开启直播功能（通常需 **24 小时**冷却 + 手机验证）；无封禁记录 |
+| 需要的字段 | 「推流地址」+「串流密钥」——**只把串流密钥**填进 webmc（形如 `?streamname=live_xxx&key=yyy&schedule=rtmp&pflag=1`） | 「串流密钥」（Stream key，一长串字母数字） |
+| 服务端拼成的地址 | `rtmp://live-push.bilivideo.com/live-bvc/<你的密钥>` | `rtmps://a.rtmps.youtube.com/live2/<你的密钥>` |
+| 有效期 | 每次在开播设置里保存/重开播会变；关播后旧密钥可能失效 | 长期有效直到在 Studio 里「重置」 |
+| 画质上限 | 1080p **30fps**，码率 ≤ 8000 kbps（建议 4000–6000） | 1080p30/60，建议 ≤ 9000 kbps |
+| 协议 | 只收 RTMP（不支持 RTMPS） | 优先 RTMPS（443），也接受 RTMP |
+
+如果 B 站给你的推流地址主机不是 `live-push.bilivideo.com`（带地域前缀等），改用「自定义 RTMP」整段粘完整地址，
+并把该主机加进 `WEBMC_STREAM_ALLOWED_HOSTS`。
+
+B 站补充：拿密钥后要**在直播中心点「开始直播」**（分区/标题）才算开播；推流成功后直播间会自动出现预览，
+一般 5–15 秒出画面。若提示「推流失败」，先查 ① 密钥是否整段粘贴（含开头的 `?`）、② 是否已点开始直播、③ 是否被限流。
+
+YouTube 补充：创建直播时选「串流」而不是「网络摄像头」；「直播设置」里能看到延迟选项（低延迟 ≈ 几秒）。
+推流开始后 Studio 顶部会显示「已连接」，10–30 秒后进入 `LIVE`。
+
 ### 5.1 B 站
 
-1. 直播中心 → **我的直播间 → 开播设置**，开启直播分区/标题；
+1. 直播中心 → **我的直播间 → 开播设置**，选择分区/标题并点「开始直播」；
 2. 页面下方的 **推流地址** + **串流密钥**：串流密钥形如 `?streamname=live_xxx&key=yyy&schedule=rtmp&pflag=1`；
 3. 在 webmc 弹窗里选「哔哩哔哩直播」，把**串流密钥整段**粘进去（含开头的 `?`）；
 4. 建议 1080p30 / 4000–6000 kbps。B 站**只收 RTMP**，不接受 RTMPS。
 
 ### 5.2 YouTube
 
-1. YouTube Studio → **直播** → 创建直播 → 进入「直播设置」；
+1. YouTube Studio → **创建 → 开始直播**（选「串流」）→ 进入「直播设置」；
 2. 复制 **串流密钥**（Stream key）；
 3. webmc 弹窗选「YouTube 直播」，粘贴密钥；
 4. 服务端使用 `rtmps://a.rtmps.youtube.com/live2/<key>`（443 端口），默认 1080p30。
@@ -155,6 +178,18 @@
   RSS 平稳在 ~166 MB（不随推流线性增长）；空闲基线 0.4%。无子进程，`idleTimeout=30s` 无画面自动收尾。
 - **不做录像**：需要时在浏览器侧同时 `MediaRecorder` 落本地文件（服务端零成本）。
 
+### 资源实测（2026-12-08，Windows 11 / JDK 25 / 2 vCPU 开发机）
+
+| 场景 | 进程 CPU（单核百分比） | RSS |
+|---|---|---|
+| 空闲（无推流） | 0.4% | ~145 MB |
+| 2 路 canvas 直采（无头 Edge，静态画面 ~10 kbps） | 3.3% 合计 | 145 → 147 MB |
+| **2 路 1080p30 @ 4.5 Mbps**（真实码率，总 9 Mbps） | **11.6% 合计（约 5.8%/路）** | 大致平稳 ~166 MB |
+
+> 测法：`ffmpeg -listen 1` 收流 + 预编码 FLV 按时间戳推送 + `Get-Process.CPU` 采样 20 秒。
+> 本轮据此做了一次热路径优化（`FlvTag` 改成 `data/offset/size` 视图，去掉每个 tag 的 `copyOfRange`），
+> 同一场景从 25.9% 降到 11.6%。剩余开销主要是 WebSocket/RTMP 的字节搬运与 JVM GC。
+
 ---
 
 ## 9. 验收记录
@@ -177,8 +212,6 @@
 
 一键脚本：`scripts/live-smoke/`（假客户端 + 无头浏览器 CDP 驱动 + ffmpeg 收流），
 用法见该目录的 README。手动版本：
-
-```bash
 # 1. 用 ffmpeg 当真实 RTMP 服务端（收流到文件）
 ffmpeg -hide_banner -loglevel warning -listen 1 \
   -i rtmp://127.0.0.1:19350/live/testkey -c copy -y /tmp/out.flv
@@ -193,6 +226,65 @@ node scripts/live-smoke/e2e.mjs \
 ```
 
 这条链路已验证到「FFmpeg 的 RTMP 实现能完整接收并解出 H.264/AAC」，即协议层正确；
+
+### 真机音频验收（浏览器采集，10 分钟）
+
+音频只能靠浏览器 `getDisplayMedia`（标签页模式）拿到；canvas 直采模式**没有声音**。
+所以这一步必须用**真浏览器 + 人工点击**，无头浏览器测不了选择框。
+
+前置：`127.0.0.1` 本身就是安全上下文，本地验收**不需要 HTTPS**；用 Chrome / Edge（Firefox 的 WebCodecs 支持不完整）。
+
+```bash
+# 1) 真实客户端（不随仓库分发）：把官方 26.3 单文件放到数据目录
+mkdir -p webmc-data/versions/26.3
+#    webmc-data/versions/26.3/client.html  ← 官方 26.3 HTML
+
+# 2) 起 webmc（本地允许推流）
+WEBMC_DATA_DIR=webmc-data/versions \
+WEBMC_CACHE_DIR=/tmp/webmc-cache \
+WEBMC_STREAM_TOKEN=devtoken \
+WEBMC_STREAM_ALLOWED_HOSTS=127.0.0.1 \
+./build/install/orzmc-webmc/bin/orzmc-webmc
+
+# 3) 起 ffmpeg 收流（直接落盘，用来判断有没有声音）
+ffmpeg -hide_banner -loglevel warning -listen 1 \
+  -i rtmp://127.0.0.1:19350/live/testkey -c copy -y /tmp/audio-check.flv
+```
+
+操作步骤：
+
+1. 浏览器打开 `http://127.0.0.1:8300/play?version=26.3&token=devtoken`，等客户端进主界面；
+2. 点右上角「直播」→ **采集方式 = 标签页**（默认）→ 平台 = 自定义 RTMP →
+   推流地址填 `rtmp://127.0.0.1:19350/live/testkey` → 勾选 **「采集游戏声音」** → 开始直播；
+3. 系统弹框里选 **「这个标签页 / This Tab」**，并**勾上「同时分享标签页音频」**（Chrome/Edge 的标签页页签才有这个勾选；
+   选「窗口」或「整个屏幕」时音频选项会变成「系统音频」，只有整屏才有）；
+4. 进单人世界，走到有声音的地方（BGM、脚步、放方块），保持 **15–30 秒**；
+5. 点右上角「停止」或系统条的「停止共享」，然后验收：
+
+```bash
+# 必须能看到 aac 音频流
+ffprobe -hide_banner -loglevel error \
+  -show_entries stream=codec_name,channels,sample_rate -of compact /tmp/audio-check.flv
+# 期望两行：video|h264|... 和 audio|aac|48000|2 附近
+
+# 人耳确认
+ffplay -autoexit /tmp/audio-check.flv
+```
+
+失败对照：
+
+| 现象 | 原因 / 处理 |
+|---|---|
+| ffprobe 只有 `h264` | 弹窗里没勾「采集游戏声音」，或系统框里没勾「分享标签页音频」 |
+| 系统框里音频选项是灰的 | 选的是「窗口/整个屏幕」；改选「标签页」 |
+| 有音轨但是静音 | 客户端/系统被静音；浏览器标签页右键「取消静音」；游戏内音量设置 |
+| 首次没有声音、点一下才有 | `AudioContext` 需要用户交互才能启动；点一下画面即可 |
+| 声音断续/延迟大 | 码率过高或上行不稳；降到 720p30 / 2500 kbps 再看 |
+
+> 推流中可以在控制台执行 `__webmcLiveDebug()` 看 `state / bytes / kbps / dropped`；
+> 服务端 `GET /api/health` 的 `live.sessions` 也能看到当前会话统计。
+
+```bash
 剩下的变量只有平台的鉴权与网络。
 
 ---
@@ -207,14 +299,3 @@ node scripts/live-smoke/e2e.mjs \
 | 平台扩充（斗鱼/虎牙/Twitch/Kick） | **不做**（维护者决定） | 先把 B 站 / YouTube 做稳；新增平台仍只需在 `ProviderCatalog` 加一条记录 |
 | 高阶选项：WHIP/WebRTC 低延迟、组件发布到 Maven | 待做 | `publishToMavenLocal` 已可用；WHIP 需要平台支持或自建中转 |
 
-### 资源实测（2026-12-08，Windows 11 / JDK 25 / 2 vCPU 开发机）
-
-| 场景 | 进程 CPU（单核百分比） | RSS |
-|---|---|---|
-| 空闲（无推流） | 0.4% | ~145 MB |
-| 2 路 canvas 直采（无头 Edge，静态画面 ~10 kbps） | 3.3% 合计 | 145 → 147 MB |
-| **2 路 1080p30 @ 4.5 Mbps**（真实码率，总 9 Mbps） | **11.6% 合计（约 5.8%/路）** | 大致平稳 ~166 MB |
-
-> 测法：`ffmpeg -listen 1` 收流 + 预编码 FLV 按时间戳推送 + `Get-Process.CPU` 采样 20 秒。
-> 本轮据此做了一次热路径优化（`FlvTag` 改成 `data/offset/size` 视图，去掉每个 tag 的 `copyOfRange`），
-> 同一场景从 25.9% 降到 11.6%。剩余开销主要是 WebSocket/RTMP 的字节搬运与 JVM GC。
