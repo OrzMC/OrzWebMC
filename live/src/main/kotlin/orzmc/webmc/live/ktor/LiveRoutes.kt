@@ -111,6 +111,17 @@ internal fun Route.liveRoutes(relay: LiveRelay) {
             }
         }
 
+        // 运维/排障用：当前所有会话的实时统计（含已收到多少字节）。
+        get("/api/sessions") {
+            if (!call.requireLiveToken(relay)) return@get
+            call.respondJson(
+                json.encodeToString(
+                    SessionsResponse.serializer(),
+                    SessionsResponse(relay.sessions.stats().map { it.toDto() }),
+                ),
+            )
+        }
+
         delete("/api/sessions/{id}") {
             if (!call.requireLiveToken(relay)) return@delete
             val id = call.parameters["id"]
@@ -270,6 +281,36 @@ internal data class ProviderDto(
 
 @Serializable
 internal data class ErrorResponse(val error: String)
+
+@Serializable
+internal data class SessionsResponse(val sessions: List<SessionStatsDto>)
+
+@Serializable
+internal data class SessionStatsDto(
+    val id: String,
+    val provider: String,
+    val state: String,
+    val error: String? = null,
+    val uptimeMs: Long,
+    val bytesSent: Long,
+    val kbps: Int,
+    val height: Int,
+    val fps: Int,
+    val bitrateKbps: Int,
+)
+
+private fun orzmc.webmc.live.session.SessionStats.toDto() = SessionStatsDto(
+    id = id,
+    provider = provider,
+    state = state,
+    error = error,
+    uptimeMs = uptimeMs,
+    bytesSent = bytesSent,
+    kbps = kbps,
+    height = height,
+    fps = fps,
+    bitrateKbps = bitrateKbps,
+)
 
 @Serializable
 internal data class StoppedResponse(val stopped: Boolean)

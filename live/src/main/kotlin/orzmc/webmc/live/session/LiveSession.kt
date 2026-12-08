@@ -44,6 +44,8 @@ class LiveSession internal constructor(
             try {
                 c.sendTag(tag)
                 bytesSent += tag.size
+                tagCount += 1
+                lastTagAt = System.currentTimeMillis()
             } catch (e: Exception) {
                 fail("推流中断：${e.message ?: "连接已断开"}")
             }
@@ -67,6 +69,16 @@ class LiveSession internal constructor(
 
     @Volatile
     private var lastFeedAt = startedAt
+
+    /** 真正解析出 tag 的时间：WS 有数据但切不出 tag，说明前端封装有问题。 */
+    @Volatile
+    private var lastTagAt = startedAt
+
+    @Volatile
+    private var fedBytes = 0L
+
+    @Volatile
+    private var tagCount = 0L
 
     private var worker: Thread? = null
     private var watchdog: Thread? = null
@@ -99,6 +111,7 @@ class LiveSession internal constructor(
             return
         }
         lastFeedAt = System.currentTimeMillis()
+        fedBytes += bytes.size
     }
 
     fun stats(): SessionStats = SessionStats(
@@ -179,8 +192,13 @@ class LiveSession internal constructor(
         try {
             while (state != SessionState.STOPPED && state != SessionState.FAILED) {
                 Thread.sleep(WATCHDOG_MS)
-                if (state == SessionState.LIVE && System.currentTimeMillis() - lastFeedAt > config.idleTimeout.inWholeMilliseconds) {
-                    stop("长时间没有收到画面数据，已自动停止")
+                if (state == SessionState.LIVE && tagCount == 0L && fedBytes > 64 * 1024) {
+                    log.warn("live session {} received {} bytes but parsed 0 FLV tags", id, fedBytes)
+                    stop("收到的数据不是合法 FLV（封装不匹配），已停止")
+                    return
+                }
+                if (state == SessionState.LIVE && System.currentTimeMillis() - lastTagAt > config.idleTimeout.inWholeMilliseconds) {
+                    stop("长时间没有收到有效的画面数据，已自动停止")
                     return
                 }
             }
