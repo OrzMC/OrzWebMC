@@ -26,13 +26,10 @@
   var labelKey = document.getElementById('live-key-label');
   var hintKey = document.getElementById('live-key-hint');
   var noteProvider = document.getElementById('live-provider-note');
-  var selectHeight = document.getElementById('live-height');
-  var selectFps = document.getElementById('live-fps');
-  var selectBitrate = document.getElementById('live-bitrate');
+  var autoSummary = document.getElementById('live-auto-summary');
   var inputAudio = document.getElementById('live-audio');
   var inputHidebar = document.getElementById('live-hidebar');
   var message = document.getElementById('live-message');
-  var bitrateHint = document.getElementById('live-bitrate-hint');
   var startButton = document.getElementById('live-start');
   var fabText = document.getElementById('live-fab-text');
   var shell = document.querySelector(cfg.shellSelector || '#shell');
@@ -116,44 +113,56 @@
     return [range[0], Math.min(range[1], p.maxBitrateKbps)];
   }
 
-  function applyRecommendedBitrate() {
-    var p = provider();
-    var height = parseInt(selectHeight.value, 10) || p.maxHeight;
-    var fps = parseInt(selectFps.value, 10) || 30;
-    var range = recommendedRange(p, height, fps);
-    var rec = recommendedBitrate(height, fps, p.maxBitrateKbps);
-    var options = Array.prototype.map.call(selectBitrate.options, function (o) { return parseInt(o.value, 10); });
-    var pick = options.filter(function (v) { return v >= rec; }).sort(function (a, b) { return a - b; })[0];
-    if (!pick) pick = options[options.length - 1];
-    if (pick) selectBitrate.value = String(pick);
-    if (bitrateHint) {
-      bitrateHint.textContent = '建议 ' + range[0] + '–' + range[1] + ' kbps'
-        + (height >= 1080 ? '；游戏画面要真的到 1080p，否则推的是放大后的画面' : '');
+  /**
+   * 自动档位：按「当前画面尺寸」+「平台建议」决定分辨率/帧率/码率，用户不用选。
+   * tier 向下取标准档（2160/1440/1080/720/480），帧率只给 30（60fps 需两倍码率与编码能力）。
+   */
+  function autoProfile(srcW, srcH, p) {
+    var tiers = [2160, 1440, 1080, 720, 480];
+    var cap = Math.min(p.maxHeight, 1080);
+    var h = Math.min(srcH || 720, cap);
+    var tier = 480;
+    for (var i = 0; i < tiers.length; i++) {
+      if (tiers[i] <= h) { tier = tiers[i]; break; }
     }
+    var w = Math.round((srcW || 1280) * tier / (srcH || 720) / 2) * 2;
+    if (w > 1920) w = 1920;
+    var fps = 30;
+    var range = recommendedRange(p, tier, fps);
+    var target = recommendedBitrate(tier, fps, p.maxBitrateKbps);
+    var bitrate = Math.max(range[0], Math.min(target, range[1]));
+    return { width: Math.max(2, w), height: tier, fps: fps, bitrateKbps: bitrate, minKbps: range[0], maxKbps: range[1] };
+  }
+
+  /** 读取当前游戏 canvas 尺寸（拿不到就给 0）。 */
+  function currentCanvasSize() {
+    var selector = cfg.iframeSelector || '#game';
+    var el = document.querySelector(selector);
+    if (!el) return null;
+    var doc = null;
+    try { doc = el.contentDocument || (el.contentWindow && el.contentWindow.document); } catch (e) { return null; }
+    var canvas = doc && doc.querySelector('canvas');
+    return canvas ? { width: canvas.width, height: canvas.height } : null;
+  }
+
+  /** 弹窗里的只读摘要：自动选了哪一档。 */
+  function updateAutoSummary() {
+    if (!autoSummary) return;
+    var p = provider();
+    var size = currentCanvasSize();
+    var profile = autoProfile(size ? size.width : 1280, size ? size.height : 720, p);
+    var src = size ? size.width + '×' + size.height : '未知';
+    autoSummary.textContent = '自动：' + profile.height + 'p / ' + profile.fps + ' fps / '
+      + profile.bitrateKbps + ' kbps（画面 ' + src + '，按 ' + p.name + ' 建议）';
   }
 
   function refreshLimits() {
     var p = provider();
-    var heights = [p.maxHeight];
-    if (p.maxHeight >= 1080) heights.unshift(720);
-    if (p.maxHeight >= 720 && heights.indexOf(720) < 0) heights.push(720);
-    if (p.maxHeight >= 480) heights.push(480);
-    numOptions(selectHeight, heights.filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(function (a, b) { return b - a; }), 'p');
-
-    var fpsList = [30];
-    if (p.maxFps >= 60) fpsList.push(60);
-    numOptions(selectFps, fpsList, ' fps');
-
-    var max = p.maxBitrateKbps;
-    var bitrates = [1500, 2500, 4000, 6000, 8000].filter(function (v) { return v <= max; });
-    if (!bitrates.length || bitrates[bitrates.length - 1] < max) bitrates.push(max);
-    numOptions(selectBitrate, bitrates, ' kbps');
-    applyRecommendedBitrate();
-
     labelKey.textContent = p.keyLabel;
     inputKey.placeholder = p.keyHint || '';
     hintKey.textContent = p.keyHint || '';
     noteProvider.textContent = p.note || '';
+    updateAutoSummary();
   }
 
   function syncMode() {
@@ -421,9 +430,10 @@
     startButton.disabled = true;
     setMessage('正在创建推流会话…');
 
-    var height = parseInt(selectHeight.value, 10) || p.maxHeight;
-    var fps = parseInt(selectFps.value, 10) || 30;
-    var bitrate = parseInt(selectBitrate.value, 10) || 4000;
+    var size = currentCanvasSize();
+    var auto = autoProfile(size ? size.width : 1280, size ? size.height : 720, p);
+    var fps = auto.fps;
+    var height = auto.height;
     var mode = selectMode.value;
     var canvasMode = mode === 'canvas' || !canTab;
     var hybrid = !canvasMode && mode === 'hybrid';
@@ -439,7 +449,7 @@
           key: key,
           height: height,
           fps: fps,
-          bitrateKbps: bitrate,
+          bitrateKbps: auto.bitrateKbps,
           audio: wantAudio
         })
       });
@@ -482,7 +492,7 @@
         });
       }
 
-      await beginPush(created, stream, fps, height, bitrate, wantAudio);
+      await beginPush(created, stream, wantAudio);
     } catch (e) {
       if (stream) {
         try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e2) { }
@@ -493,45 +503,29 @@
     }
   }
 
-  async function beginPush(created, stream, fps, height, bitrate, wantAudio) {
+  async function beginPush(created, stream, wantAudio) {
     var track = stream.getVideoTracks()[0];
     if (!track) throw new Error('没有拿到画面轨道');
     var settings = track.getSettings ? track.getSettings() : {};
     var fallback = stream.__size || {};
     var srcW = settings.width || fallback.width || 1280;
     var srcH = settings.height || fallback.height || 720;
-    var scale = Math.min(1, height / srcH, 1920 / srcW);
-    var outW = Math.max(2, Math.round(srcW * scale / 2) * 2);
-    var outH = Math.max(2, Math.round(srcH * scale / 2) * 2);
 
-    // 码率必须按【实际编码分辨率】来定：游戏画面只有 720p 时还发 6000 kbps，
-    // YouTube 会提示「高于建议值」并可能把画质压回去。
     var p = provider();
-    var range = recommendedRange(p, outH, fps);
-    // 默认给「建议值」(target)；用户手动选得更高时允许到官方区间上限(range[1])，
-    // 超过上限 YouTube 只会提示「高于建议值」，不划算，所以一律夹住。
-    var bitrateUsed = Math.max(range[0], Math.min(bitrate, range[1]));
+    var auto = autoProfile(srcW, srcH, p);
+    var encW = auto.width;
+    var encH = auto.height;
+    var bitrateUsed = auto.bitrateKbps;
 
-    var videoConfig = null;
-    var encW = outW;
-    var encH = outH;
-    var picked = await pickVideo(outW, outH, fps, bitrateUsed);
+    var picked = await pickVideo(encW, encH, auto.fps, bitrateUsed);
     if (!picked) {
       throw new Error('该浏览器无法编码 H.264（WebCodecs 全部分辨率均不支持）：请升级 Chrome/Edge；'
         + 'Windows N 版需先安装「媒体功能包」');
     }
-    videoConfig = picked.config;
+    var videoConfig = picked.config;
     encW = picked.width;
     encH = picked.height;
-
-    if (picked.downgraded) {
-      setMessage('浏览器在该分辨率下不支持 H.264 编码，已自动降到 ' + encH + 'p / ' + bitrateUsed + ' kbps。', false);
-    } else if (encH < height) {
-      setMessage('游戏画面只有 ' + encW + '×' + encH + '，实际按 ' + encH + 'p / ' + bitrateUsed
-        + ' kbps 推流（已按平台建议区间收敛）；想要真 ' + height + 'p 请把游戏全屏（工具栏「全屏」）让 canvas 变大。', false);
-    } else if (bitrateUsed !== bitrate) {
-      setMessage('已把码率调整到平台建议区间：' + bitrate + ' → ' + bitrateUsed + ' kbps（' + encH + 'p）。', false);
-    }
+    if (picked.downgraded) setMessage('浏览器不支该分辨率，已自动降到 ' + encH + 'p。', false);
     var audioTrack = stream.getAudioTracks()[0] || null;
     var audioConfig = wantAudio && audioTrack ? await pickAudioConfig(audioTrack) : null;
     if (wantAudio && !audioConfig) setMessage('浏览器没有可用的 AAC 编码器，本次直播只推画面（无声音）。', true);
@@ -551,6 +545,8 @@
       audioConfig: audioConfig,
       encodeTag: encH + 'p',
       bitrateUsed: bitrateUsed,
+      auto: { minKbps: auto.minKbps, maxKbps: auto.maxKbps, targetKbps: auto.bitrateKbps, fps: auto.fps },
+      lastReconfigureAt: 0,
       startedAt: Date.now(),
       bytes: 0,
       dropped: 0,
@@ -568,7 +564,7 @@
 
     ws.onopen = function () {
       setMessage('已连接服务端，等待平台确认…');
-      pump(videoConfig, audioConfig, encW, encH, fps);
+      pump(videoConfig, audioConfig, encW, encH, auto.fps);
     };
     ws.onmessage = function (event) {
       if (typeof event.data !== 'string') return;
@@ -602,33 +598,42 @@
     var audioBase = -1;
 
     /* ---- 视频编码器 ---- */
-    var videoEncoder = new VideoEncoder({
-      output: function (chunk, meta) {
-        if (meta && meta.decoderConfig && meta.decoderConfig.description) {
-          state.avcC = uint8(meta.decoderConfig.description);
-        }
-        var data = new Uint8Array(chunk.byteLength);
-        chunk.copyTo(data);
-        if (!state.avcC) {
-          state.noConfig = (state.noConfig || 0) + 1;
-          if (state.noConfig === 30) fail('编码器没有返回 AVC 配置，无法封装 FLV，请改用「标签页」模式重试');
-          return;
-        }
-        var ts = videoBase > 0 ? Math.max(0, Math.round((chunk.timestamp - videoBase) / 1000)) : 0;
-        if (!state.videoSeqSent) {
-          state.videoSeqSent = true;
-          state.pending.push(flvTag(9, 0, concat([new Uint8Array([0x17, 0, 0, 0, 0]), state.avcC])));
-          maybeSendMetadata();
-        }
-        var key = chunk.type === 'key';
-        state.pending.push(flvTag(9, ts, concat([new Uint8Array([key ? 0x17 : 0x27, 0x01, 0, 0, 0]), data])));
-        state.pendingBytes += data.length;
-        if (state.pendingBytes >= 32768) flush();
-      },
-      error: function (e) { fail('视频编码失败：' + e.message); }
-    });
-    videoEncoder.configure(videoConfig);
-    state.encoders.push(videoEncoder);
+    function onVideoOutput(chunk, meta) {
+      if (meta && meta.decoderConfig && meta.decoderConfig.description) {
+        state.avcC = uint8(meta.decoderConfig.description);
+      }
+      var data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      if (!state.avcC) {
+        state.noConfig = (state.noConfig || 0) + 1;
+        if (state.noConfig === 90) fail('编码器没有返回 AVC 配置，无法封装 FLV');
+        return;
+      }
+      state.noConfig = 0;
+      var ts = videoBase > 0 ? Math.max(0, Math.round((chunk.timestamp - videoBase) / 1000)) : 0;
+      if (!state.videoSeqSent) {
+        state.videoSeqSent = true;
+        state.pending.push(flvTag(9, 0, concat([new Uint8Array([0x17, 0, 0, 0, 0]), state.avcC])));
+        maybeSendMetadata();
+      }
+      var key = chunk.type === 'key';
+      state.pending.push(flvTag(9, ts, concat([new Uint8Array([key ? 0x17 : 0x27, 0x01, 0, 0, 0]), data])));
+      state.pendingBytes += data.length;
+      if (state.pendingBytes >= 32768) flush();
+    }
+
+    function createVideoEncoder(config) {
+      var enc = new VideoEncoder({
+        output: onVideoOutput,
+        error: function (e) { fail('视频编码失败：' + e.message); }
+      });
+      enc.configure(config);
+      state.encoders.push(enc);
+      state.videoEncoder = enc;
+      return enc;
+    }
+
+    createVideoEncoder(videoConfig);
 
     /* ---- 音频编码器（可选；无 AAC 编码器则不推声音） ---- */
     var audioEncoder = null;
@@ -673,6 +678,93 @@
     /* ---- 画面：MediaStreamTrackProcessor（无则退回 <video> + rVFC） ---- */
     var videoTrack = state.stream.getVideoTracks()[0];
 
+    var reconfiguring = false;
+
+    /**
+     * 画面尺寸变化（例如用户把游戏全屏）时，按新尺寸重新选档并重配编码器。
+     * 必须重新选 codec（1080p 需要 level 4.0），并重发 AVC 序列头，否则解码器还按老参数解。
+     */
+    function maybeReconfigure(srcW, srcH) {
+      if (reconfiguring || !state.videoEncoder || !srcW || !srcH) return;
+      var now = Date.now();
+      if (now - state.lastReconfigureAt < 8000) return;
+      var desired = autoProfile(srcW, srcH, provider());
+      if (desired.height === height) return;
+      // 只在明显变化时动（升档，或降两档以上），避免抖
+      if (desired.height < height && (height - desired.height) < 360) return;
+      reconfiguring = true;
+      pickVideo(desired.width, desired.height, desired.fps, desired.bitrateKbps).then(function (picked) {
+        reconfiguring = false;
+        if (!picked || !state.videoEncoder) return;
+        try {
+          state.videoConfig = picked.config;
+          var oldEncoder = state.videoEncoder;
+          state.videoEncoder = null;
+          try { oldEncoder && oldEncoder.close(); } catch (e2) { }
+          state.avcC = null;
+          state.videoSeqSent = false; // 让新的编码器重新给出序列头
+          state.lastKeyTs = -1e9;
+          createVideoEncoder(picked.config);
+          width = picked.width;
+          height = picked.height;
+          state.encodeTag = picked.height + 'p';
+          state.bitrateUsed = desired.bitrateKbps;
+          state.auto = { minKbps: desired.minKbps, maxKbps: desired.maxKbps, targetKbps: desired.bitrateKbps, fps: desired.fps };
+          state.lastReconfigureAt = Date.now();
+          console.info('[webmc-live] reconfigure ->', picked.width + 'x' + picked.height, desired.bitrateKbps + 'kbps');
+        } catch (e) {
+          console.warn('[webmc-live] reconfigure failed:', e && e.message);
+        }
+      }).catch(function (e) {
+        reconfiguring = false;
+        console.warn('[webmc-live] reconfigure pick failed:', e && e.message);
+      });
+    }
+
+    /**
+     * 码率自适应：连续卡顿才降，持续稳定才升，范围限制在平台建议区间。
+     * 开播前 10 秒是启动洪峰（关键帧+序列头），不参与判断。
+     */
+    var slowChecks = 0;
+    var okChecks = 0;
+    /** 每 3 秒：先看画面是否变大/变小（全屏切换），再决定是否调码率。 */
+    function tick() {
+      try { pollSourceSize(); } catch (e) { }
+      adaptBitrate();
+    }
+    function pollSourceSize() {
+      var t = state.stream && state.stream.getVideoTracks()[0];
+      var settings = t && t.getSettings ? t.getSettings() : null;
+      if (settings && settings.width && settings.height) maybeReconfigure(settings.width, settings.height);
+    }
+    function adaptBitrate() {
+      if (!state.videoEncoder || !state.auto) return;
+      if (Date.now() - (state.startedAt || 0) < 10000) return;
+      var enc = state.videoEncoder;
+      // 只看「发不出去」：编码队列高是客户端 CPU 问题，降码率没用，别乱降。
+      var backed = !!(state.ws && state.ws.bufferedAmount > 2 * 1024 * 1024);
+      var current = state.bitrateUsed || state.auto.targetKbps;
+      var next = current;
+      if (backed) {
+        slowChecks++;
+        okChecks = 0;
+        if (slowChecks < 2) return; // 连续两次才降
+        next = Math.max(state.auto.minKbps, Math.round(current * 0.8));
+      } else {
+        slowChecks = 0;
+        okChecks++;
+        if (okChecks < 5) return; // 持续 15 秒稳定才升
+        next = Math.min(state.auto.targetKbps, Math.round(current * 1.1));
+      }
+      if (next === current) return;
+      try {
+        state.videoConfig = Object.assign({}, state.videoConfig, { bitrate: next * 1000 });
+        enc.configure(state.videoConfig);
+        state.bitrateUsed = next;
+        console.info('[webmc-live] bitrate ->', next + 'kbps');
+      } catch (e) { }
+    }
+
     function encodeFrame(source, timestamp) {
       if (live !== state) { source.close(); return; }
       if (state.pendingBytes > 2 * 1024 * 1024) { // 上行跟不上，丢帧（不动关键帧节奏）
@@ -681,6 +773,7 @@
         return;
       }
       if (videoBase < 0) videoBase = timestamp;
+      maybeReconfigure(source.width, source.height);
       var rel = timestamp - videoBase;
       var key = state.lastKeyTs < 0 || rel - state.lastKeyTs >= 2000;
       if (key) state.lastKeyTs = rel;
@@ -695,7 +788,8 @@
           target = new VideoFrame(state.canvas, { timestamp: timestamp });
           source.close();
         }
-        videoEncoder.encode(target, { keyFrame: key });
+        if (!state.videoEncoder) return;
+        state.videoEncoder.encode(target, { keyFrame: key });
       } catch (e) {
         /* 编码器已关闭时忽略 */
       } finally {
@@ -732,6 +826,8 @@
       };
       if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(onFrame);
     }
+
+    setInterval(tick, 3000);
 
     /* ---- 声音 ---- */
     if (audioEncoder) {
@@ -867,8 +963,6 @@
   document.getElementById('live-close').addEventListener('click', closeDialog);
   document.getElementById('live-cancel').addEventListener('click', closeDialog);
   selectProvider.addEventListener('change', refreshLimits);
-  selectHeight.addEventListener('change', applyRecommendedBitrate);
-  selectFps.addEventListener('change', applyRecommendedBitrate);
   selectMode.addEventListener('change', syncMode);
   form.addEventListener('submit', function (event) {
     event.preventDefault();

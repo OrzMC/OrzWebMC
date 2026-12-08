@@ -33,3 +33,5 @@
 .live-fab button{height:24px;padding:0 9px;border:1px solid #8a4a52;border-radius:99px;background:#5a2027;color:#fff;font:inherit;font-size:11px;cursor:pointer}
 .live-fab button:hover{background:#732b33}
 #shell.live-hidebar .play-bar{display:none}
+
+.live-auto{margin:0;padding:8px 10px;border:1px solid #2a2f3d;border-radius:9px;background:#0d1017;color:#a9b1c1;font-size:12px;line-height:1.5}
