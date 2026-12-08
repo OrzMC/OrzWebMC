@@ -67,8 +67,9 @@ class LiveRelay(
             close()
         }
         log.info(
-            "live enabled: providers={} maxSessions={}",
+            "live enabled: providers={} allowedHosts={} maxSessions={}",
             catalog.all().joinToString(",") { it.id },
+            config.allowedHosts.joinToString(","),
             config.maxSessions,
         )
     }
