@@ -141,8 +141,14 @@ internal fun Route.liveRoutes(relay: LiveRelay) {
                     when (frame) {
                         is Frame.Binary -> session.feed(frame.data)
                         is Frame.Text -> {
-                            if (frame.readText().contains("\"stop\"")) {
-                                session.stop("前端主动停止")
+                            val text = frame.readText()
+                            if (text.contains("\"stop\"")) {
+                                // 前端会把停止原因一起发来，直接写日志，方便排查「推流不工作」。
+                                val reason = Regex("\"reason\"\\s*:\\s*\"([^\"]*)\"")
+                                    .find(text)?.groupValues?.get(1)
+                                    ?.takeIf { it.isNotBlank() } ?: "前端主动停止"
+                                log.info("live ingest stop requested: id={} reason={}", session.id, reason)
+                                session.stop(reason)
                             }
                         }
                         else -> Unit

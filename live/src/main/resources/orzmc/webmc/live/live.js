@@ -66,6 +66,10 @@
       option.textContent = p.name;
       selectProvider.appendChild(option);
     });
+    // 默认平台（默认 YouTube）；被裁剪掉时自然回落到第一个
+    if (cfg.defaultProvider && selectProvider.querySelector('option[value="' + cfg.defaultProvider + '"]')) {
+      selectProvider.value = cfg.defaultProvider;
+    }
   }
 
   function numOptions(select, values, suffix) {
@@ -305,12 +309,18 @@
     return null;
   }
 
-  async function pickAudioConfig() {
+  /**
+   * 选 AAC 配置。**必须和采集轨道的采样率/声道数一致**，否则 encode() 会报
+   * 「Input audio buffer is incompatible with codec parameters」（标签页音频常见 44.1kHz/单声道）。
+   */
+  async function pickAudioConfig(track) {
     if (!window.AudioEncoder) return null;
+    var settings = track && track.getSettings ? track.getSettings() : {};
+    var sampleRate = settings.sampleRate || 48000;
+    var channels = settings.channelCount || 2;
     var candidates = [
-      { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 },
-      { codec: 'mp4a.40.2', sampleRate: 44100, numberOfChannels: 2, bitrate: 128000 },
-      { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 1, bitrate: 96000 }
+      { codec: 'mp4a.40.2', sampleRate: sampleRate, numberOfChannels: channels, bitrate: 128000 },
+      { codec: 'mp4a.40.2', sampleRate: sampleRate, numberOfChannels: Math.min(channels, 2), bitrate: 96000 }
     ];
     for (var i = 0; i < candidates.length; i++) {
       try {
@@ -325,6 +335,19 @@
     if (!source) return null;
     if (source instanceof Uint8Array) return source;
     return new Uint8Array(source);
+  }
+
+  /** AAC-LC 的 AudioSpecificConfig（仅当编码器没给 decoderConfig.description 时兜底）。 */
+  function aacAudioSpecificConfig(config) {
+    var rates = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+    var rate = (config && config.sampleRate) || 48000;
+    var channels = (config && config.numberOfChannels) || 2;
+    var index = rates.indexOf(rate);
+    if (index < 0) index = 3; // 48000
+    return new Uint8Array([
+      (2 << 3) | (index >> 1),
+      ((index & 1) << 7) | (channels << 3)
+    ]);
   }
 
   function hasAdts(data) {
@@ -416,8 +439,9 @@
     if (picked.downgraded) {
       setMessage('浏览器在该分辨率下不支持 H.264 编码，已自动降到 ' + encH + 'p。', false);
     }
-    var audioConfig = wantAudio && stream.getAudioTracks().length ? await pickAudioConfig() : null;
-    if (wantAudio && !audioConfig) setMessage('浏览器没有 AAC 编码器，本次直播只推画面（无声音）。', true);
+    var audioTrack = stream.getAudioTracks()[0] || null;
+    var audioConfig = wantAudio && audioTrack ? await pickAudioConfig(audioTrack) : null;
+    if (wantAudio && !audioConfig) setMessage('浏览器没有可用的 AAC 编码器，本次直播只推画面（无声音）。', true);
 
     var ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + created.ingestPath);
     ws.binaryType = 'arraybuffer';
@@ -518,7 +542,7 @@
           var data = new Uint8Array(chunk.byteLength);
           chunk.copyTo(data);
           if (hasAdts(data)) data = data.subarray(7);
-          if (!state.asc) state.asc = new Uint8Array([0x11, 0x90]); // AAC-LC 48kHz 立体声
+          if (!state.asc) state.asc = aacAudioSpecificConfig(live && live.audioConfig);
           var ts = audioBase > 0 ? Math.max(0, Math.round((chunk.timestamp - audioBase) / 1000)) : 0;
           if (!state.audioSeqSent) {
             state.audioSeqSent = true;
@@ -529,10 +553,22 @@
           state.pendingBytes += data.length;
           if (state.pendingBytes >= 32768) flush();
         },
-        error: function (e) { fail('音频编码失败：' + e.message); }
+        // 音频编码出错不应该把整场直播打断：关掉音频，继续推画面。
+        error: function (e) {
+          console.warn('[webmc-live] audio encoder error, disable audio:', e && e.message);
+          setMessage('音频编码失败，已改为只推画面：' + (e && e.message), true);
+          try { audioEncoder.close(); } catch (e2) { }
+          audioEncoder = null;
+          live && (live.audioConfig = null);
+        }
       });
-      audioEncoder.configure(audioConfig);
-      state.encoders.push(audioEncoder);
+      try { audioEncoder.configure(audioConfig); } catch (e) {
+        console.warn('[webmc-live] audio configure failed:', e && e.message);
+        setMessage('音频编码初始化失败，本次直播只推画面。', true);
+        try { audioEncoder.close(); } catch (e2) { }
+        audioEncoder = null;
+      }
+      if (audioEncoder) state.encoders.push(audioEncoder);
     }
 
     /* ---- 画面：MediaStreamTrackProcessor（无则退回 <video> + rVFC） ---- */
@@ -663,15 +699,26 @@
   }
 
   function fail(text) {
+    console.error('[webmc-live] fail:', text);
     setMessage(text, true);
     stop(text);
+    // 失败时把弹窗拉回来，否则用户只看到「什么都没发生」
+    if (dialog && !dialog.open && !live) {
+      try { dialog.showModal(); } catch (e) { }
+    }
   }
 
   function stop(reason) {
     if (!live) return;
     var state = live;
     live = null;
+    console.warn('[webmc-live] stop:', reason || '(no reason)', 'wsState=' + (state.ws && state.ws.readyState));
     clearInterval(state.timer);
+    try {
+      if (state.ws && state.ws.readyState === 1 && reason) {
+        state.ws.send(JSON.stringify({ type: 'stop', reason: reason }));
+      }
+    } catch (e) { }
     try { state.ws && state.ws.close(); } catch (e) { /* ignore */ }
     state.encoders.forEach(function (encoder) {
       try { encoder.flush(); } catch (e) { /* ignore */ }

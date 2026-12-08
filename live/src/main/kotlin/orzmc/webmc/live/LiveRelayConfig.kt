@@ -16,6 +16,8 @@ data class LiveRelayConfig(
     val allowedHosts: Set<String> = DEFAULT_ALLOWED_HOSTS,
     /** 只暴露指定平台 id；空集合 = 全部内置平台。 */
     val providers: Set<String> = emptySet(),
+    /** 弹窗默认选中的平台 id（默认 YouTube；平台被裁剪掉时自动取第一个）。 */
+    val defaultProvider: String = "youtube",
     /** 同时进行的推流会话上限。 */
     val maxSessions: Int = 2,
     /** 单个来源 IP 的推流会话上限。 */

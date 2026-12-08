@@ -95,6 +95,7 @@ class LiveRelay(
         val clientConfig = LiveClientConfig(
             iframeSelector = config.iframeSelector,
             shellSelector = config.shellSelector,
+            defaultProvider = config.defaultProvider,
             providers = catalog.all().map {
                 LiveProviderDto(
                     id = it.id,
@@ -138,6 +139,7 @@ class LiveRelay(
 internal data class LiveClientConfig(
     val providers: List<LiveProviderDto>,
     val maxSessions: Int,
+    val defaultProvider: String = "youtube",
     val iframeSelector: String = "#game",
     val shellSelector: String = "#shell",
 )
