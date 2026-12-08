@@ -809,6 +809,13 @@
         maybeReconfigure(rect.width, rect.height);
         return;
       }
+      // canvas 直采时直接读 DOM 里的 canvas 尺寸，比 track.getSettings() 更及时可靠
+      // （游戏切全屏后 canvas 会立刻变大，但轨道 settings 可能要等下一帧）。
+      var c = currentCanvasSize();
+      if (c && c.width && c.height) {
+        maybeReconfigure(c.width, c.height);
+        return;
+      }
       if (settings && settings.width && settings.height) maybeReconfigure(settings.width, settings.height);
     }
     function adaptBitrate() {
@@ -875,12 +882,9 @@
               Math.max(2, rect.width), Math.max(2, rect.height), dX, dY, dW, dH);
           } else {
             state.ctx.drawImage(source, 0, 0, width, height);
-            maybeReconfigure(source.width, source.height);
           }
           target = new VideoFrame(state.canvas, { timestamp: timestamp });
           source.close();
-        } else {
-          maybeReconfigure(source.width, source.height);
         }
         if (!state.videoEncoder) return;
         state.videoEncoder.encode(target, { keyFrame: key });
