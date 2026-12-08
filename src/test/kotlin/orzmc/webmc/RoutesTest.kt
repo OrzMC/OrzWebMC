@@ -1,4 +1,4 @@
-package dev.orzmc.webmc
+package orzmc.webmc
 
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText

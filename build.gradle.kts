@@ -6,7 +6,7 @@ plugins {
     application
 }
 
-group = "dev.orzmc"
+group = "orzmc.webmc"
 version = "0.1.3"
 
 repositories { mavenCentral() }
@@ -30,7 +30,7 @@ kotlin {
 }
 
 application {
-    mainClass.set("dev.orzmc.webmc.MainKt")
+    mainClass.set("orzmc.webmc.MainKt")
 }
 
 tasks.test {

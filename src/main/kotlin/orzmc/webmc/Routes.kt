@@ -1,4 +1,4 @@
-package dev.orzmc.webmc
+package orzmc.webmc
 
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders

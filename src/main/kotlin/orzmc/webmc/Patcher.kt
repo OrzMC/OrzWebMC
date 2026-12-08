@@ -1,4 +1,4 @@
-package dev.orzmc.webmc
+package orzmc.webmc
 
 import org.slf4j.LoggerFactory
 import java.nio.charset.StandardCharsets

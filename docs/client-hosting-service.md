@@ -102,7 +102,7 @@ https://webclient.example.com/embed?version=26.3&server=wss%3A%2F%2Fdev.jokerhub
 > 但后续字母仍然全丢）。
 >
 > **修法**：服务在 `/play/raw` 返回的客户端 HTML 的 `<head>` 里注入一段 ES5 脚本
-> （`src/main/kotlin/dev/orzmc/webmc/KeyboardShim.kt`），在捕获阶段把 IME 事件按**物理键位**
+> （`src/main/kotlin/orzmc/webmc/KeyboardShim.kt`），在捕获阶段把 IME 事件按**物理键位**
 > 改写成正常按键（`key` / `keyCode` / `which` 齐全）再派发给客户端，原事件吞掉。
 > 等价于「输入法开着时，按键按英文键盘语义生效」。
 >

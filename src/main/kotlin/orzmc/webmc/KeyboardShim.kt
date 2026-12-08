@@ -1,4 +1,4 @@
-package dev.orzmc.webmc
+package orzmc.webmc
 
 /**
  * 键盘兜底脚本：注入到客户端 HTML 的 `<head>` 里，修复「开了中文/日文输入法（IME）就完全打不出字」。

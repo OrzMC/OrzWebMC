@@ -1,4 +1,4 @@
-package dev.orzmc.webmc
+package orzmc.webmc
 
 import kotlinx.serialization.Serializable
 import java.nio.file.Path

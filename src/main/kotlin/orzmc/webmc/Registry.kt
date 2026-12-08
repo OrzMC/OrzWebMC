@@ -1,4 +1,4 @@
-package dev.orzmc.webmc
+package orzmc.webmc
 
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory

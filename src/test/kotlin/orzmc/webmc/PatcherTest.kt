@@ -1,4 +1,4 @@
-package dev.orzmc.webmc
+package orzmc.webmc
 
 import java.nio.file.Files
 import kotlin.test.Test

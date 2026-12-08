@@ -1,4 +1,4 @@
-package dev.orzmc.webmc
+package orzmc.webmc
 
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
