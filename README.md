@@ -194,6 +194,14 @@ docker build -t orzmc-webmc:dev .
   （不依赖宿主代码，由 `:live` 的 `BoundaryTest` 守护），可整体搬走复用。
 - 未配置直播令牌时，`:live` 不注册任何路由，产物里也不会有直播按钮。
 
+本机调试一键脚本（只绑 `127.0.0.1`，自动检查数据目录并构建）：
+
+```bash
+./scripts/run-local.sh   # 然后打开 http://127.0.0.1:8300/play?version=26.3&token=devtoken
+```
+
+`webmc-data/` 是本地客户端数据目录（已在 `.gitignore` 里），78 MB 客户端不会进仓库。
+
 - 语言/构建：Kotlin 2.4.21、Gradle 9.9.0、JDK 17（镜像运行时 JDK 25 LTS，兼容 21+）。
 - 客户端文件**不参与**测试与构建；测试只用几十字节的假 HTML。
 - 代码许可证：Apache-2.0（见 `LICENSE`）；客户端许可证归其作者（ARR）。

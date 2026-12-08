@@ -10,3 +10,6 @@ data/versions/*
 !data/versions/README.md
 !data/versions/meta.example.json
 .kotlin/
+
+# 本地客户端数据目录（78 MB ARR 客户端，绝不入库）
+webmc-data/
