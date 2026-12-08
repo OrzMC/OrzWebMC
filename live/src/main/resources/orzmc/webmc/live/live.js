@@ -315,8 +315,7 @@
     rawStream: null,
     rawVideo: null,
     rawRaf: 0,
-    savedW: '',
-    savedH: ''
+    geo: null          // {left,top,width,height}：预览窗口的位置与大小
   };
 
   function previewVisible() {
@@ -347,36 +346,168 @@
     return ' · 显示 ' + (pct >= 99 ? '1:1' : pct + '%');
   }
 
-  /**
-   * 预览面板的布局：普通模式宽度跟面板走、高度自适应；全屏模式在可用空间里按比例放到最大
-   * （1080p 画面 + 1080p 屏幕时就是 1:1 原始像素，肉眼判断清晰度）。
-   */
   function previewMaxed() {
     return !!previewPanel && (previewFullscreen() || previewPanel.classList.contains('max'));
   }
 
+  /** 画面按可用空间等比放到最大并居中（1080p 画面 + 1080p 屏幕时就是 1:1 原始像素）。 */
   function layoutPreview() {
     if (!previewCanvas || !previewPanel || previewPanel.hidden) return;
     var cw = previewCanvas.width, ch = previewCanvas.height;
     if (!cw || !ch) return;
-    if (!previewMaxed()) {
-      // 普通浮窗：宽度完全交给面板自己（resize:both 拖出来的尺寸不要覆盖），高度按画面比例
-      previewCanvas.style.width = '100%';
-      previewCanvas.style.height = 'auto';
-      return;
-    }
-    // 放大/全屏：面板铺满可用空间，画面按比例尽量大（1080p 画面 + 1080p 屏幕时就是 1:1）
-    if (!previewFullscreen()) {
-      previewPanel.style.width = 'calc(100vw - 24px)';
-      previewPanel.style.height = 'calc(100vh - 24px)';
-    }
-    var head = previewPanel.querySelector('.live-preview-head');
-    var boxW = previewPanel.clientWidth - 2;
-    var boxH = previewPanel.clientHeight - (head ? head.offsetHeight : 0) - (previewStats ? previewStats.offsetHeight : 0) - 2;
+    var stage = previewPanel.querySelector('.live-preview-stage');
+    var boxW = ((stage ? stage.clientWidth : previewPanel.clientWidth) || 0) - 1;
+    var boxH = ((stage ? stage.clientHeight : previewPanel.clientHeight) || 0) - 1;
     if (boxW <= 0 || boxH <= 0) return;
     var scale = Math.min(boxW / cw, boxH / ch);
     previewCanvas.style.width = Math.round(cw * scale) + 'px';
     previewCanvas.style.height = Math.round(ch * scale) + 'px';
+  }
+
+  /* ---- 预览窗口几何：像普通窗口一样「拖标题栏移动、拖边框/角改大小」 ---- */
+
+  var PREVIEW_GEO_KEY = 'webmc.preview.geo';
+  var PREVIEW_MIN_W = 280, PREVIEW_MIN_H = 170;
+
+  function loadPreviewGeo() {
+    try {
+      var g = JSON.parse(localStorage.getItem(PREVIEW_GEO_KEY) || 'null');
+      if (g && g.width > 0 && g.height > 0) return g;
+    } catch (e) { }
+    return null;
+  }
+
+  function savePreviewGeo() {
+    try {
+      if (preview.geo) localStorage.setItem(PREVIEW_GEO_KEY, JSON.stringify(preview.geo));
+    } catch (e) { }
+  }
+
+  /** 保证窗口可用：不超出视口、且至少露出 60px 让用户能抓回来。 */
+  function clampPreviewGeo(g) {
+    var w = Math.min(Math.max(Math.round(g.width), PREVIEW_MIN_W), Math.max(PREVIEW_MIN_W, window.innerWidth - 16));
+    var h = Math.min(Math.max(Math.round(g.height), PREVIEW_MIN_H), Math.max(PREVIEW_MIN_H, window.innerHeight - 16));
+    var left = Math.min(Math.max(g.left, 60 - w), window.innerWidth - 60);
+    var top = Math.min(Math.max(g.top, 0), window.innerHeight - 40);
+    return { left: Math.round(left), top: Math.round(top), width: w, height: h };
+  }
+
+  function defaultPreviewGeo() {
+    var w = Math.min(600, Math.max(PREVIEW_MIN_W, Math.round(window.innerWidth * 0.46)));
+    var head = previewPanel.querySelector('.live-preview-head');
+    var chrome = ((head && head.offsetHeight) || 30) + ((previewStats && previewStats.offsetHeight) || 24) + 2;
+    var h = Math.round(w * 9 / 16) + chrome;
+    return { left: window.innerWidth - w - 12, top: window.innerHeight - h - 12, width: w, height: h };
+  }
+
+  function applyPreviewGeo(g) {
+    if (!previewPanel) return;
+    preview.geo = clampPreviewGeo(g);
+    if (previewMaxed()) return;
+    previewPanel.style.left = preview.geo.left + 'px';
+    previewPanel.style.top = preview.geo.top + 'px';
+    previewPanel.style.width = preview.geo.width + 'px';
+    previewPanel.style.height = preview.geo.height + 'px';
+    previewPanel.style.right = 'auto';
+    previewPanel.style.bottom = 'auto';
+    layoutPreview();
+  }
+
+  var PREVIEW_RESIZE_DIRS = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
+
+  function buildPreviewHandles() {
+    if (!previewPanel || previewPanel.__liveHandles) return;
+    previewPanel.__liveHandles = 1;
+    PREVIEW_RESIZE_DIRS.forEach(function (dir) {
+      var handle = document.createElement('div');
+      handle.className = 'live-rz live-rz-' + dir;
+      handle.setAttribute('aria-hidden', 'true');
+      handle.addEventListener('pointerdown', function (e) { startPreviewResize(e, dir); });
+      previewPanel.appendChild(handle);
+    });
+  }
+
+  /** 拖动边框：只改被拖动的那条边，对面边固定。 */
+  function startPreviewResize(e, dir) {
+    if (!previewPanel || previewMaxed() || (e.button !== undefined && e.button !== 0)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var rect = previewPanel.getBoundingClientRect();
+    var base = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+    var x0 = e.clientX, y0 = e.clientY;
+    previewPanel.classList.add('resizing');
+
+    function onMove(ev) {
+      var dx = ev.clientX - x0, dy = ev.clientY - y0;
+      var g = { left: base.left, top: base.top, width: base.width, height: base.height };
+      if (dir.indexOf('e') >= 0) g.width = base.width + dx;
+      if (dir.indexOf('s') >= 0) g.height = base.height + dy;
+      if (dir.indexOf('w') >= 0) { g.width = base.width - dx; g.left = base.left + dx; }
+      if (dir.indexOf('n') >= 0) { g.height = base.height - dy; g.top = base.top + dy; }
+      // 到最小尺寸时把左/上边钉住，避免窗口自己往前跑
+      if (g.width < PREVIEW_MIN_W) {
+        if (dir.indexOf('w') >= 0) g.left = base.left + base.width - PREVIEW_MIN_W;
+        g.width = PREVIEW_MIN_W;
+      }
+      if (g.height < PREVIEW_MIN_H) {
+        if (dir.indexOf('n') >= 0) g.top = base.top + base.height - PREVIEW_MIN_H;
+        g.height = PREVIEW_MIN_H;
+      }
+      applyPreviewGeo(g);
+    }
+
+    function onUp() {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      previewPanel.classList.remove('resizing');
+      savePreviewGeo();
+    }
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }
+
+  /** 拖动标题栏移动窗口（标题栏上的按钮不触发移动）。 */
+  function startPreviewMove(e) {
+    if (!previewPanel || previewMaxed() || (e.button !== undefined && e.button !== 0)) return;
+    if (e.target && e.target.closest && e.target.closest('button')) return;
+    e.preventDefault();
+    var rect = previewPanel.getBoundingClientRect();
+    var base = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+    var x0 = e.clientX, y0 = e.clientY;
+    previewPanel.classList.add('moving');
+
+    function onMove(ev) {
+      applyPreviewGeo({
+        left: base.left + (ev.clientX - x0),
+        top: base.top + (ev.clientY - y0),
+        width: base.width,
+        height: base.height
+      });
+    }
+
+    function onUp() {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      previewPanel.classList.remove('moving');
+      savePreviewGeo();
+    }
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }
+
+  /** 全屏/放大时清掉内联几何，否则会压住 :fullscreen / .max 的尺寸规则。 */
+  function clearPreviewInlineGeo() {
+    if (!previewPanel) return;
+    previewPanel.style.left = '';
+    previewPanel.style.top = '';
+    previewPanel.style.width = '';
+    previewPanel.style.height = '';
   }
 
   function togglePreviewFull() {
@@ -384,20 +515,24 @@
     if (previewMaxed()) {
       previewPanel.classList.remove('max');
       if (previewFullscreen() && document.exitFullscreen) document.exitFullscreen().catch(function () { });
-      // 还原用户拖出来的浮窗尺寸
-      previewPanel.style.width = preview.savedW || '';
-      previewPanel.style.height = preview.savedH || '';
-      layoutPreview();
+      applyPreviewGeo(preview.geo || defaultPreviewGeo());
       return;
     }
-    // 记住用户手动拖过的大小，退出全屏时还原
-    preview.savedW = previewPanel.style.width;
-    preview.savedH = previewPanel.style.height;
+    // 进入全屏前先把当前浮窗几何记下来，退出时还原
+    if (!preview.geo) preview.geo = defaultPreviewGeo();
+    clearPreviewInlineGeo();
     if (previewPanel.requestFullscreen) {
       var done = previewPanel.requestFullscreen();
-      if (done && done.catch) done.catch(function () { previewPanel.classList.add('max'); layoutPreview(); });
+      if (done && done.catch) {
+        done.catch(function () {
+          previewPanel.classList.add('max');
+          clearPreviewInlineGeo();
+          layoutPreview();
+        });
+      }
     } else {
       previewPanel.classList.add('max');
+      clearPreviewInlineGeo();
       layoutPreview();
     }
     setTimeout(layoutPreview, 60);
@@ -429,8 +564,6 @@
     if (previewPanel) {
       previewPanel.hidden = true;
       previewPanel.classList.remove('max');
-      previewPanel.style.width = preview.savedW || '';
-      previewPanel.style.height = preview.savedH || '';
     }
     if (previewFull) previewFull.textContent = '⤢';
     if (previewPanel) previewPanel.classList.remove('raw');
@@ -445,7 +578,11 @@
     if (!previewPanel) return false;
     previewPanel.hidden = false;
     preview.frozen = false;
-    requestAnimationFrame(layoutPreview);
+    buildPreviewHandles();
+    requestAnimationFrame(function () {
+      applyPreviewGeo(preview.geo || loadPreviewGeo() || defaultPreviewGeo());
+      layoutPreview();
+    });
     previewPanel.classList.toggle('raw', mode === 'raw');
     if (previewTitle) previewTitle.textContent = mode === 'encoded' ? '本地预览 · 编码后画质' : '本地预览 · 仅采集（未编码）';
     preview.mode = mode;
@@ -631,15 +768,24 @@
       markFrozen();
     });
   }
+  var previewHead = previewPanel && previewPanel.querySelector('.live-preview-head');
+  if (previewHead) previewHead.addEventListener('pointerdown', startPreviewMove);
+  if (previewPanel) {
+    previewPanel.title = '拖动标题栏移动；拖动四边/四角改大小；双击标题栏回到默认位置';
+    previewHead && previewHead.addEventListener('dblclick', function () {
+      applyPreviewGeo(defaultPreviewGeo());
+      savePreviewGeo();
+    });
+  }
   document.addEventListener('fullscreenchange', function () {
     if (previewFull) previewFull.textContent = previewMaxed() ? '⤡' : '⤢';
-    if (!previewMaxed()) {
-      previewPanel.style.width = preview.savedW || '';
-      previewPanel.style.height = preview.savedH || '';
-    }
-    layoutPreview();
+    if (!previewMaxed()) applyPreviewGeo(preview.geo || defaultPreviewGeo());
+    else { clearPreviewInlineGeo(); layoutPreview(); }
   });
-  window.addEventListener('resize', layoutPreview);
+  window.addEventListener('resize', function () {
+    if (previewMaxed()) layoutPreview();
+    else applyPreviewGeo(preview.geo || defaultPreviewGeo());
+  });
   if (typeof ResizeObserver === 'function' && previewPanel) {
     new ResizeObserver(function () { if (!previewFullscreen()) layoutPreview(); }).observe(previewPanel);
   }
