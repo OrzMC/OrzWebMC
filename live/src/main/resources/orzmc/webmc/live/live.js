@@ -24,13 +24,10 @@
   var inputKey2 = document.getElementById('live-key2');
   var key2Field = document.getElementById('live-key2-field');
   var labelKey2 = document.getElementById('live-key2-label');
-  var hintKey2 = document.getElementById('live-key2-hint');
   var selectMode = document.getElementById('live-mode');
   var modeHint = document.getElementById('live-mode-hint');
   var inputKey = document.getElementById('live-key');
   var labelKey = document.getElementById('live-key-label');
-  var hintKey = document.getElementById('live-key-hint');
-  var noteProvider = document.getElementById('live-provider-note');
   var autoSummary = document.getElementById('live-auto-summary');
   var inputAudio = document.getElementById('live-audio');
   var inputHidebar = document.getElementById('live-hidebar');
@@ -190,22 +187,20 @@
     return canvas ? { width: canvas.width, height: canvas.height } : null;
   }
 
-  /** 弹窗里的只读摘要：自动选了哪一档。 */
+  /** 弹窗里的只读摘要：一行说清「会自动推什么」，细节放 title。 */
   function updateAutoSummary() {
     if (!autoSummary) return;
     var p = limitsFor(selectedProviders());
     var size = currentCanvasSize();
     var profile = autoProfile(size ? size.width : 1280, size ? size.height : 720, p);
-    var src = size ? size.width + '×' + size.height : '未知';
-    var tip = '';
-    if (!size) {
-      tip = '（客户端还没开始渲染，开播前请等游戏进入主界面）';
-    } else if (profile.height < Math.min(p.maxHeight, 1080)) {
-      tip = '（点工具栏「全屏」或按 F11 让画面变成 1920×1080，可自动升到 '
-        + Math.min(p.maxHeight, 1080) + 'p）';
+    var src = size ? size.width + '×' + size.height : '等待客户端渲染';
+    autoSummary.textContent = profile.height + 'p · ' + profile.fps + 'fps · '
+      + (profile.bitrateKbps / 1000).toFixed(1) + ' Mbps · 画面 ' + src;
+    var tip = '按当前画面尺寸与平台建议自动选择';
+    if (size && profile.height < Math.min(p.maxHeight, 1080)) {
+      tip += '；想要 ' + Math.min(p.maxHeight, 1080) + 'p 请把游戏全屏（工具栏「全屏」或 F11）';
     }
-    autoSummary.textContent = '自动：' + profile.height + 'p / ' + profile.fps + ' fps / '
-      + profile.bitrateKbps + ' kbps（画面 ' + src + '，按 ' + p.name + ' 建议）' + tip;
+    autoSummary.title = tip;
   }
 
   function refreshLimits() {
@@ -225,14 +220,13 @@
     }
     labelKey.textContent = p.keyLabel;
     inputKey.placeholder = p.keyHint || '';
-    hintKey.textContent = p.keyHint || '';
-    noteProvider.textContent = p.note || '';
+    inputKey.title = p.note || '';
+    selectProvider.title = p.note || '';
     var second = selectProvider2 && selectProvider2.value ? providerById(selectProvider2.value) : null;
     if (key2Field) key2Field.hidden = !second;
     if (second) {
       if (labelKey2) labelKey2.textContent = second.keyLabel + '（' + second.name + '）';
-      if (inputKey2) inputKey2.placeholder = second.keyHint || '';
-      if (hintKey2) hintKey2.textContent = second.keyHint || '';
+      if (inputKey2) { inputKey2.placeholder = second.keyHint || ''; inputKey2.title = second.note || ''; }
     } else if (inputKey2) {
       inputKey2.value = '';
     }
@@ -260,13 +254,20 @@
       inputHidebar.disabled = pageMode;
       if (pageMode) inputHidebar.checked = false;
     }
-    modeHint.textContent = canvasMode
-      ? '直接采集同源 iframe 里的游戏 canvas：不弹选择框、不占用屏幕共享指示器，但不包含游戏声音；推流期间请保持该标签页在前台（切到后台浏览器会暂停渲染）。'
-      : (hybrid
-        ? '视频只取游戏 canvas（不含工具栏/浏览器边框）；声音需要浏览器授权：弹框里选当前标签页并勾选「分享标签页音频」。'
-        : (pageMode
-          ? '只拍「播放壳」这一块：游戏 + 工具栏（不含浏览器标签栏/地址栏），切小窗/全屏会跟着变、分辨率自动升降；需要一次系统选择框并勾选「分享标签页音频」。'
-          : '会弹系统选择框，视频是整个标签页（含页面背景）；选当前标签页并勾选「分享标签页音频」才有声音。'));
+    // 默认不显示说明；只有「需要用户注意」的场景才出现一行短提示
+    var warn = '';
+    if (!canTab) {
+      warn = '当前是局域网 HTTP：只能用「游戏画面（无声音）」，要声音请用 localhost 或 HTTPS';
+    } else if (canvasMode) {
+      warn = '无声音；推流期间请保持本标签页在前台';
+    }
+    if (modeHint) {
+      modeHint.textContent = warn;
+      modeHint.hidden = !warn;
+    }
+    var selLabel = { hybrid: '游戏画面 + 声音', canvas: '游戏画面（无声音）', tab: '整个标签页' };
+    selectMode.title = '游戏画面：只拍 canvas（最干净）；整个标签页：连工具栏一起拍。含声音的模式需要一次系统选择框。';
+    void selLabel;
   }
 
   function setMessage(text, isError) {

@@ -45,3 +45,17 @@
 .live-preview canvas{display:block;width:100%;height:auto;background:#000}
 .live-preview-stats{padding:5px 9px 7px;color:#8b93a5;font-size:11px;font-variant-numeric:tabular-nums}
 .live-preview.raw .live-preview-head span{color:#7dd3fc}
+
+/* ---- 简化后的弹窗（更紧凑、信息更少） ---- */
+.live-dialog{max-height:min(560px,calc(100vh - 24px))}
+.live-body{gap:10px;padding:14px 16px 12px}
+.live-grid-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.live-summary{margin:0;font-size:11px;line-height:1.5;color:#8b93a5;font-variant-numeric:tabular-nums}
+.live-summary-warn{color:#fbbf24}
+.live-checks{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:#b6bcc9}
+.live-tip{margin-left:auto;font-size:11px;color:#6b7280;cursor:help}
+.live-foot{padding:10px 16px}
+.live-head{padding:12px 16px}
+@media (max-width:520px){.live-grid-2{grid-template-columns:1fr}}
+/* hidden 属性要压过 .live-field 的 display:flex */
+.live-dialog [hidden]{display:none !important}

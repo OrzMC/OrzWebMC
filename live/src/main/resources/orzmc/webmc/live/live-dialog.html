@@ -5,42 +5,44 @@
       <button type="button" id="live-close" class="live-close" aria-label="关闭">×</button>
     </header>
     <div class="live-body">
-      <label class="live-field">
-        <span>采集方式</span>
-        <select id="live-mode">
-          <option value="hybrid">游戏画面 + 声音（视频只取游戏区域，会弹选择框）</option>
-          <option value="canvas">游戏画面（无弹框 · 无声音）</option>
-          <option value="tab">整个标签页（含工具栏，含声音）</option>
-        </select>
-        <small id="live-mode-hint"></small>
-      </label>
-      <label class="live-field">
-        <span>平台</span>
-        <select id="live-provider"></select>
-        <small id="live-provider-note"></small>
-      </label>
-      <label class="live-field">
-        <span>同时推到第二个平台（可选，服务端扇出）</span>
-        <select id="live-provider2"></select>
-      </label>
-      <label class="live-field" id="live-key2-field" hidden>
-        <span id="live-key2-label">第二个平台的串流密钥</span>
-        <input id="live-key2" type="password" spellcheck="false" autocapitalize="off" placeholder="">
-        <small id="live-key2-hint"></small>
-      </label>
+      <div class="live-grid live-grid-2">
+        <label class="live-field">
+          <span>采集方式</span>
+          <select id="live-mode">
+            <option value="hybrid">游戏画面 + 声音</option>
+            <option value="canvas">游戏画面（无声音）</option>
+            <option value="tab">整个标签页</option>
+          </select>
+        </label>
+        <label class="live-field">
+          <span>平台</span>
+          <select id="live-provider"></select>
+        </label>
+      </div>
+
       <label class="live-field">
         <span id="live-key-label">串流密钥</span>
         <input id="live-key" type="password" spellcheck="false" autocapitalize="off" placeholder="">
-        <small id="live-key-hint"></small>
       </label>
-      <p id="live-auto-summary" class="live-auto">自动：按当前画面尺寸与平台建议选择分辨率/帧率/码率</p>
+
+      <label class="live-field">
+        <span>再推一个平台（可选）</span>
+        <select id="live-provider2"></select>
+      </label>
+      <label class="live-field" id="live-key2-field" hidden>
+        <span id="live-key2-label">第二个密钥</span>
+        <input id="live-key2" type="password" spellcheck="false" autocapitalize="off" placeholder="">
+      </label>
+
+      <p id="live-auto-summary" class="live-summary" title="按当前画面尺寸与平台建议自动选择，无需手动调">—</p>
+      <p id="live-mode-hint" class="live-summary live-summary-warn" hidden></p>
+
       <div class="live-checks">
-        <label><input type="checkbox" id="live-audio" checked> 采集游戏声音</label>
-        <label><input type="checkbox" id="live-hidebar"> 推流时隐藏工具栏</label>
+        <label><input type="checkbox" id="live-audio" checked> 游戏声音</label>
+        <label><input type="checkbox" id="live-hidebar"> 隐藏工具栏</label>
+        <span class="live-tip" title="推流中按 Ctrl+Shift+L 打开本地预览；未推流时按同一快捷键只看采集画面（不占服务端）">Ctrl+Shift+L 预览</span>
       </div>
-      <p class="live-warn">本地预览：推流中按 <b>Ctrl+Shift+L</b> 开关；未推流时按同一快捷键可只看采集画面（不占服务端）。</p>
       <p id="live-message" class="live-message" role="status" aria-live="polite"></p>
-      <p class="live-warn">画面在您的设备上编码（WebCodecs），服务端只做字节转发。串流密钥只用于本次推流，不保存、不回显；关闭页面即停止。</p>
     </div>
     <footer class="live-foot">
       <button type="button" id="live-cancel" class="bar-button">取消</button>
