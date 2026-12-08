@@ -7,6 +7,7 @@
 | 文档 | 状态 | 读者 | 内容 |
 |:--|:--|:--|:--|
 | [client-hosting-service.md](client-hosting-service.md) | **可运行（2026-11-22）** | 部署 / 集成 | **Web 客户端托管服务**：数据目录/版本发现、`/play` 深链、`/embed`、API、Docker、与 site/OrzMCDeploy 集成 |
+| [live-streaming.md](live-streaming.md) | **可用（2026-12-08）** | 部署 / 开发者 | **直播推流**：客户端 WebCodecs 编码 + 服务端 RTMP 字节泵；平台配置（B 站/YouTube）、能力矩阵、开关与安全 |
 | [eaglercraft-internals.md](eaglercraft-internals.md) | P0 完成（2026-11-22） | 所有人 | **原理拆解**：两代客户端、传输层、握手、登录时序、服务端参考实现、能力/皮肤/语音、限制与陷阱 |
 | [protocol-spec.md](protocol-spec.md) | 草案（待真机补 v5 细节） | 实现者 | **网关协议规范**：状态机、字节级帧格式、版本差异、MC 登录处理、错误码、验收向量 |
 | [gateway-design.md](gateway-design.md) | 草案（待维护者决策） | 决策者 / 实现者 | **方案与实施**：候选对比、推荐架构、路由/身份/安全、技术选型、里程碑、验收、风险 |

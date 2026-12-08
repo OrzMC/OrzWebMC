@@ -5,6 +5,7 @@ FROM gradle:9.9-jdk17 AS build
 WORKDIR /src
 COPY settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY src ./src
+COPY live ./live
 RUN gradle --no-daemon installDist
 
 # 运行阶段：只带 JRE 与构建产物；客户端本体由用户挂载到 /data，不进镜像

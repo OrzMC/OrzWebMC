@@ -1,0 +1,628 @@
+/*
+ * OrzWebMC 直播推流（客户端侧采集 + 编码 + FLV 封装）。
+ *
+ * 设计前提：**算力在客户端**。浏览器用 WebCodecs 硬编 H.264/AAC，自己封成 FLV tag，
+ * 通过 WebSocket 交给服务端；服务端只把 FLV tag 原样搬进 RTMP 消息，不做解码/转码/重封装。
+ *
+ * 能力不足时的行为：
+ * - 没有 WebCodecs / getDisplayMedia → 直播按钮置灰并给出说明（不做服务端转码兜底）；
+ * - 没有 AAC 编码器 → 只推视频（页面会提示本次直播无声音）。
+ */
+(function () {
+  'use strict';
+
+  var cfg = window.__webmcLive;
+  var button = document.getElementById('live');
+  var dialog = document.getElementById('live-dialog');
+  var form = document.getElementById('live-form');
+  var fab = document.getElementById('live-fab');
+  if (!cfg || !cfg.providers || !cfg.providers.length || !button || !dialog || !form) return;
+
+  var token = new URLSearchParams(location.search).get('token') || '';
+  var selectProvider = document.getElementById('live-provider');
+  var inputKey = document.getElementById('live-key');
+  var labelKey = document.getElementById('live-key-label');
+  var hintKey = document.getElementById('live-key-hint');
+  var noteProvider = document.getElementById('live-provider-note');
+  var selectHeight = document.getElementById('live-height');
+  var selectFps = document.getElementById('live-fps');
+  var selectBitrate = document.getElementById('live-bitrate');
+  var inputAudio = document.getElementById('live-audio');
+  var inputHidebar = document.getElementById('live-hidebar');
+  var message = document.getElementById('live-message');
+  var startButton = document.getElementById('live-start');
+  var fabText = document.getElementById('live-fab-text');
+  var shell = document.getElementById('shell');
+  var frame = document.getElementById('game');
+
+  var live = null; // 当前推流状态
+  var caps = null;
+  var supported = !!(window.VideoEncoder && window.VideoFrame && navigator.mediaDevices &&
+    navigator.mediaDevices.getDisplayMedia);
+
+  if (!supported) {
+    button.disabled = true;
+    button.title = '当前浏览器不支持 WebCodecs 采集推流，请使用 Chrome / Edge';
+    button.classList.add('unsupported');
+    return;
+  }
+
+  /* ---------------------------------------------------------------- 表单 */
+
+  function provider() {
+    for (var i = 0; i < cfg.providers.length; i++) {
+      if (cfg.providers[i].id === selectProvider.value) return cfg.providers[i];
+    }
+    return cfg.providers[0];
+  }
+
+  function fillProviders() {
+    selectProvider.innerHTML = '';
+    cfg.providers.forEach(function (p) {
+      var option = document.createElement('option');
+      option.value = p.id;
+      option.textContent = p.name;
+      selectProvider.appendChild(option);
+    });
+  }
+
+  function numOptions(select, values, suffix) {
+    select.innerHTML = '';
+    values.forEach(function (v) {
+      var option = document.createElement('option');
+      option.value = String(v);
+      option.textContent = String(v) + (suffix || '');
+      select.appendChild(option);
+    });
+  }
+
+  function refreshLimits() {
+    var p = provider();
+    var heights = [p.maxHeight];
+    if (p.maxHeight >= 1080) heights.unshift(720);
+    if (p.maxHeight >= 720 && heights.indexOf(720) < 0) heights.push(720);
+    if (p.maxHeight >= 480) heights.push(480);
+    numOptions(selectHeight, heights.filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(function (a, b) { return b - a; }), 'p');
+
+    var fpsList = [30];
+    if (p.maxFps >= 60) fpsList.push(60);
+    numOptions(selectFps, fpsList, ' fps');
+
+    var max = p.maxBitrateKbps;
+    var bitrates = [2500, 4000, 6000].filter(function (v) { return v <= max; });
+    if (!bitrates.length || bitrates[bitrates.length - 1] < max) bitrates.push(max);
+    numOptions(selectBitrate, bitrates, ' kbps');
+
+    labelKey.textContent = p.keyLabel;
+    inputKey.placeholder = p.keyHint || '';
+    hintKey.textContent = p.keyHint || '';
+    noteProvider.textContent = p.note || '';
+  }
+
+  function setMessage(text, isError) {
+    message.textContent = text || '';
+    message.classList.toggle('error', !!isError);
+  }
+
+  function openDialog() {
+    if (live) return;
+    refreshLimits();
+    setMessage('');
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', '');
+    inputKey.focus();
+  }
+
+  function closeDialog() {
+    if (typeof dialog.close === 'function') dialog.close();
+    else dialog.removeAttribute('open');
+    focusGame();
+  }
+
+  function focusGame() {
+    if (!frame) return;
+    try { frame.contentWindow.focus(); } catch (e) { try { frame.focus(); } catch (e2) {} }
+  }
+
+  /* ------------------------------------------------------------- 采集编码 */
+
+  function concat(chunks) {
+    var total = 0;
+    chunks.forEach(function (c) { total += c.length; });
+    var out = new Uint8Array(total);
+    var offset = 0;
+    chunks.forEach(function (c) { out.set(c, offset); offset += c.length; });
+    return out;
+  }
+
+  function flvTag(type, timestamp, payload) {
+    var ts = timestamp & 0xFFFFFFFF;
+    var head = new Uint8Array(11);
+    head[0] = type;
+    head[1] = (payload.length >>> 16) & 0xFF;
+    head[2] = (payload.length >>> 8) & 0xFF;
+    head[3] = payload.length & 0xFF;
+    head[4] = (ts >>> 16) & 0xFF;
+    head[5] = (ts >>> 8) & 0xFF;
+    head[6] = ts & 0xFF;
+    head[7] = (ts >>> 24) & 0xFF;
+    return concat([head, payload]);
+  }
+
+  function amf0String(s) {
+    var bytes = new TextEncoder().encode(s);
+    var out = new Uint8Array(3 + bytes.length);
+    out[0] = 0x02;
+    out[1] = (bytes.length >>> 8) & 0xFF;
+    out[2] = bytes.length & 0xFF;
+    out.set(bytes, 3);
+    return out;
+  }
+
+  function amf0Number(n) {
+    var out = new Uint8Array(9);
+    out[0] = 0x00;
+    new DataView(out.buffer).setFloat64(1, n);
+    return out;
+  }
+
+  function amf0Bool(b) {
+    return new Uint8Array([0x01, b ? 1 : 0]);
+  }
+
+  function amf0Object(obj) {
+    var parts = [];
+    Object.keys(obj).forEach(function (k) {
+      var key = new TextEncoder().encode(k);
+      var head = new Uint8Array(2 + key.length);
+      head[0] = (key.length >>> 8) & 0xFF;
+      head[1] = key.length & 0xFF;
+      head.set(key, 2);
+      parts.push(head);
+      var v = obj[k];
+      if (typeof v === 'number') parts.push(amf0Number(v));
+      else if (typeof v === 'boolean') parts.push(amf0Bool(v));
+      else parts.push(amf0String(String(v)));
+    });
+    parts.push(new Uint8Array([0x00, 0x00, 0x09]));
+    return concat(parts);
+  }
+
+  function metadataTag(width, height, fps, hasAudio) {
+    var body = amf0Object({
+      duration: 0,
+      width: width,
+      height: height,
+      videocodecid: 7,
+      videodatarate: 0,
+      framerate: fps,
+      videokeyframe_frequency: 2,
+      audiocodecid: hasAudio ? 10 : 0,
+      audiodatarate: hasAudio ? 128 : 0,
+      encoder: 'OrzWebMC'
+    });
+    var name = amf0String('onMetaData');
+    // onMetaData 用 ECMA array 包裹：0x08 + count(4) + props + 0x00 0x00 0x09
+    var payload = concat([name, new Uint8Array([0x08]), new Uint8Array([0, 0, 0, 0]), body]);
+    return flvTag(18, 0, payload);
+  }
+
+  async function pickVideoConfig(width, height, fps, bitrateKbps) {
+    var candidates = ['avc1.42001f', 'avc1.4d401f', 'avc1.64001f', 'avc1.42E01E'];
+    for (var i = 0; i < candidates.length; i++) {
+      var config = {
+        codec: candidates[i],
+        width: width,
+        height: height,
+        bitrate: bitrateKbps * 1000,
+        framerate: fps,
+        latencyMode: 'realtime',
+        hardwareAcceleration: 'prefer-hardware',
+        avc: { format: 'avc' }
+      };
+      try {
+        var support = await VideoEncoder.isConfigSupported(config);
+        if (support && support.supported) return config;
+      } catch (e) { /* 换下一个 profile */ }
+    }
+    return null;
+  }
+
+  async function pickAudioConfig() {
+    if (!window.AudioEncoder) return null;
+    var config = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 };
+    try {
+      var support = await AudioEncoder.isConfigSupported(config);
+      if (support && support.supported) return config;
+    } catch (e) { /* 无 AAC 编码器 */ }
+    return null;
+  }
+
+  function uint8(source) {
+    if (!source) return null;
+    if (source instanceof Uint8Array) return source;
+    return new Uint8Array(source);
+  }
+
+  function hasAdts(data) {
+    return data.length > 7 && data[0] === 0xFF && (data[1] & 0xF0) === 0xF0;
+  }
+
+  /* --------------------------------------------------------------- 推流 */
+
+  async function start() {
+    var p = provider();
+    var key = inputKey.value.trim();
+    if (!key) {
+      setMessage(p.keyLabel + '不能为空', true);
+      return;
+    }
+    startButton.disabled = true;
+    setMessage('正在创建推流会话…');
+
+    var height = parseInt(selectHeight.value, 10) || p.maxHeight;
+    var fps = parseInt(selectFps.value, 10) || 30;
+    var bitrate = parseInt(selectBitrate.value, 10) || 4000;
+    var wantAudio = inputAudio.checked;
+
+    try {
+      var created = await api('/live/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify({
+          provider: p.id,
+          key: key,
+          height: height,
+          fps: fps,
+          bitrateKbps: bitrate,
+          audio: wantAudio
+        })
+      });
+      inputKey.value = '';
+
+      setMessage('请选择要直播的标签页（勾选「分享音频」以带上游戏声音）…');
+      var stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: fps, width: { max: 1920 }, height: { max: height } },
+        audio: wantAudio,
+        preferCurrentTab: true,
+        selfBrowserSurface: 'include',
+        surfaceSwitching: 'exclude',
+        systemAudio: 'exclude'
+      });
+
+      await beginPush(created, stream, fps, height, bitrate, wantAudio);
+    } catch (e) {
+      startButton.disabled = false;
+      setMessage(errorText(e), true);
+      if (live) stop('启动失败');
+    }
+  }
+
+  async function beginPush(created, stream, fps, height, bitrate, wantAudio) {
+    var track = stream.getVideoTracks()[0];
+    if (!track) throw new Error('没有拿到画面轨道');
+    var settings = track.getSettings ? track.getSettings() : {};
+    var srcW = settings.width || 1280;
+    var srcH = settings.height || 720;
+    var scale = Math.min(1, height / srcH, 1920 / srcW);
+    var outW = Math.max(2, Math.round(srcW * scale / 2) * 2);
+    var outH = Math.max(2, Math.round(srcH * scale / 2) * 2);
+
+    var videoConfig = await pickVideoConfig(outW, outH, fps, bitrate);
+    if (!videoConfig) throw new Error('当前浏览器不支持 H.264 编码（WebCodecs），请使用 Chrome / Edge');
+    var audioConfig = wantAudio && stream.getAudioTracks().length ? await pickAudioConfig() : null;
+    if (wantAudio && !audioConfig) setMessage('浏览器没有 AAC 编码器，本次直播只推画面（无声音）。', true);
+
+    var ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + created.ingestPath);
+    ws.binaryType = 'arraybuffer';
+
+    live = {
+      id: created.id,
+      state: 'connecting',
+      ws: ws,
+      stream: stream,
+      encoders: [],
+      canvas: null,
+      ctx: null,
+      videoConfig: videoConfig,
+      audioConfig: audioConfig,
+      startedAt: Date.now(),
+      bytes: 0,
+      dropped: 0,
+      pending: [],
+      pendingBytes: 0,
+      videoSeqSent: false,
+      audioSeqSent: false,
+      metaSent: false,
+      avcC: null,
+      asc: null,
+      lastKeyTs: -1e9,
+      stopReason: null,
+      timer: 0
+    };
+
+    ws.onopen = function () {
+      setMessage('已连接服务端，等待平台确认…');
+      pump(videoConfig, audioConfig, outW, outH, fps);
+    };
+    ws.onmessage = function (event) {
+      if (typeof event.data !== 'string') return;
+      var stats;
+      try { stats = JSON.parse(event.data); } catch (e) { return; }
+      onStats(stats);
+    };
+    ws.onerror = function () { fail('与服务端的连接出错'); };
+    ws.onclose = function () {
+      if (live && live.state === 'live') fail('推流连接已断开');
+    };
+
+    live.timer = setInterval(flush, 120);
+    if (inputHidebar.checked && shell) shell.classList.add('live-hidebar');
+    fab.hidden = false;
+    fabText.textContent = '正在连接…';
+    button.classList.add('live-on');
+    startButton.disabled = false;
+    closeDialog();
+
+    track.onended = function () { stop('您停止了屏幕共享'); };
+  }
+
+  function pump(videoConfig, audioConfig, width, height, fps) {
+    var state = live;
+    var videoBase = -1;
+    var audioBase = -1;
+
+    /* ---- 视频编码器 ---- */
+    var videoEncoder = new VideoEncoder({
+      output: function (chunk, meta) {
+        if (meta && meta.decoderConfig && meta.decoderConfig.description) {
+          state.avcC = uint8(meta.decoderConfig.description);
+        }
+        var data = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(data);
+        if (!state.avcC) return;
+        var ts = videoBase > 0 ? Math.max(0, Math.round((chunk.timestamp - videoBase) / 1000)) : 0;
+        if (!state.videoSeqSent) {
+          state.videoSeqSent = true;
+          state.pending.push(flvTag(9, 0, concat([new Uint8Array([0x17, 0, 0, 0, 0]), state.avcC])));
+          maybeSendMetadata();
+        }
+        var key = chunk.type === 'key';
+        state.pending.push(flvTag(9, ts, concat([new Uint8Array([key ? 0x17 : 0x27, 0x01, 0, 0, 0]), data])));
+        state.pendingBytes += data.length;
+        if (state.pendingBytes >= 32768) flush();
+      },
+      error: function (e) { fail('视频编码失败：' + e.message); }
+    });
+    videoEncoder.configure(videoConfig);
+    state.encoders.push(videoEncoder);
+
+    /* ---- 音频编码器（可选；无 AAC 编码器则不推声音） ---- */
+    var audioEncoder = null;
+    if (audioConfig) {
+      audioEncoder = new AudioEncoder({
+        output: function (chunk, meta) {
+          if (meta && meta.decoderConfig && meta.decoderConfig.description) {
+            state.asc = uint8(meta.decoderConfig.description);
+          }
+          var data = new Uint8Array(chunk.byteLength);
+          chunk.copyTo(data);
+          if (hasAdts(data)) data = data.subarray(7);
+          if (!state.asc) state.asc = new Uint8Array([0x11, 0x90]); // AAC-LC 48kHz 立体声
+          var ts = audioBase > 0 ? Math.max(0, Math.round((chunk.timestamp - audioBase) / 1000)) : 0;
+          if (!state.audioSeqSent) {
+            state.audioSeqSent = true;
+            state.pending.push(flvTag(8, 0, concat([new Uint8Array([0xAF, 0x00]), state.asc])));
+            maybeSendMetadata();
+          }
+          state.pending.push(flvTag(8, ts, concat([new Uint8Array([0xAF, 0x01]), data])));
+          state.pendingBytes += data.length;
+          if (state.pendingBytes >= 32768) flush();
+        },
+        error: function (e) { fail('音频编码失败：' + e.message); }
+      });
+      audioEncoder.configure(audioConfig);
+      state.encoders.push(audioEncoder);
+    }
+
+    /* ---- 画面：MediaStreamTrackProcessor（无则退回 <video> + rVFC） ---- */
+    var videoTrack = state.stream.getVideoTracks()[0];
+
+    function encodeFrame(source, timestamp) {
+      if (live !== state) { source.close(); return; }
+      if (state.pendingBytes > 2 * 1024 * 1024) { // 上行跟不上，丢帧（不动关键帧节奏）
+        state.dropped++;
+        source.close();
+        return;
+      }
+      if (videoBase < 0) videoBase = timestamp;
+      var rel = timestamp - videoBase;
+      var key = state.lastKeyTs < 0 || rel - state.lastKeyTs >= 2000;
+      if (key) state.lastKeyTs = rel;
+      var target = source;
+      try {
+        if (source.width !== width || source.height !== height) {
+          if (!state.canvas) {
+            state.canvas = new OffscreenCanvas(width, height);
+            state.ctx = state.canvas.getContext('2d', { alpha: false, desynchronized: true });
+          }
+          state.ctx.drawImage(source, 0, 0, width, height);
+          target = new VideoFrame(state.canvas, { timestamp: timestamp });
+          source.close();
+        }
+        videoEncoder.encode(target, { keyFrame: key });
+      } catch (e) {
+        /* 编码器已关闭时忽略 */
+      } finally {
+        try { target.close(); } catch (e) { /* ignore */ }
+      }
+    }
+
+    if (window.MediaStreamTrackProcessor) {
+      var processor = new MediaStreamTrackProcessor({ track: videoTrack });
+      var reader = processor.readable.getReader();
+      (async function loop() {
+        while (live === state) {
+          var result;
+          try { result = await reader.read(); } catch (e) { break; }
+          if (result.done) break;
+          encodeFrame(result.value, result.value.timestamp);
+        }
+        try { reader.cancel(); } catch (e) { /* ignore */ }
+      })();
+    } else {
+      var video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = new MediaStream([videoTrack]);
+      video.play().catch(function () {});
+      var lastTs = 0;
+      var onFrame = function (now, meta) {
+        if (live !== state) return;
+        var ts = Math.round((meta ? meta.mediaTime : now / 1000) * 1e6);
+        if (ts <= lastTs) { video.requestVideoFrameCallback(onFrame); return; }
+        lastTs = ts;
+        encodeFrame(new VideoFrame(video, { timestamp: ts }), ts);
+        video.requestVideoFrameCallback(onFrame);
+      };
+      if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(onFrame);
+    }
+
+    /* ---- 声音 ---- */
+    if (audioEncoder) {
+      var audioTrack = state.stream.getAudioTracks()[0];
+      if (audioTrack && window.MediaStreamTrackProcessor) {
+        var aProcessor = new MediaStreamTrackProcessor({ track: audioTrack });
+        var aReader = aProcessor.readable.getReader();
+        (async function loopAudio() {
+          while (live === state) {
+            var result;
+            try { result = await aReader.read(); } catch (e) { break; }
+            if (result.done) break;
+            var data = result.value;
+            if (audioBase < 0) audioBase = data.timestamp;
+            try { audioEncoder.encode(data); } catch (e) { /* ignore */ }
+            data.close();
+          }
+        })();
+      }
+    }
+  }
+
+  function maybeSendMetadata() {
+    if (!live || live.metaSent) return;
+    if (!live.videoSeqSent) return;
+    if (live.audioConfig && !live.audioSeqSent) return;
+    live.metaSent = true;
+    var width = live.videoConfig.width;
+    var height = live.videoConfig.height;
+    live.pending.unshift(metadataTag(width, height, live.videoConfig.framerate || 30, !!live.audioConfig));
+  }
+
+  function flush() {
+    if (!live) return;
+    var ws = live.ws;
+    if (!ws || ws.readyState !== 1 || !live.pending.length) return;
+    if (ws.bufferedAmount > 4 * 1024 * 1024) return; // 让客户端先消化，下一轮再发
+    var payload = concat(live.pending);
+    live.pending = [];
+    live.pendingBytes = 0;
+    live.bytes += payload.length;
+    try { ws.send(payload); } catch (e) { fail('发送数据失败：' + e.message); }
+  }
+
+  function onStats(stats) {
+    if (!live || stats.id !== live.id) return;
+    if (stats.state === 'live') {
+      live.state = 'live';
+      fabText.textContent = formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps';
+      setMessage('推流中：' + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps');
+    } else if (stats.state === 'failed') {
+      fail(stats.error || '推流失败');
+    } else if (stats.state === 'stopped') {
+      stop(stats.error || '推流已停止');
+    }
+  }
+
+  function formatDuration(ms) {
+    var total = Math.floor((ms || 0) / 1000);
+    var h = Math.floor(total / 3600);
+    var m = Math.floor((total % 3600) / 60);
+    var s = total % 60;
+    return (h > 0 ? h + ':' : '') + (m < 10 && h > 0 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  function fail(text) {
+    setMessage(text, true);
+    stop(text);
+  }
+
+  function stop(reason) {
+    if (!live) return;
+    var state = live;
+    live = null;
+    clearInterval(state.timer);
+    try { state.ws && state.ws.close(); } catch (e) { /* ignore */ }
+    state.encoders.forEach(function (encoder) {
+      try { encoder.flush(); } catch (e) { /* ignore */ }
+      try { encoder.close(); } catch (e) { /* ignore */ }
+    });
+    state.stream.getTracks().forEach(function (track) { try { track.stop(); } catch (e) {} });
+    if (shell) shell.classList.remove('live-hidebar');
+    fab.hidden = true;
+    button.classList.remove('live-on');
+    startButton.disabled = false;
+    if (reason) setMessage(reason, false);
+    focusGame();
+  }
+
+  function errorText(e) {
+    if (!e) return '未知错误';
+    if (e.name === 'NotAllowedError') return '您取消了屏幕共享，未开始推流。';
+    if (e.name === 'NotSupportedError') return '当前浏览器不支持所需的采集能力，请使用 Chrome / Edge。';
+    return e.message || String(e);
+  }
+
+  async function api(path, options) {
+    options = options || {};
+    var headers = options.headers || {};
+    headers['Content-Type'] = 'application/json';
+    if (token) headers['X-Live-Token'] = token;
+    var response = await fetch(path, {
+      method: options.method || 'GET',
+      headers: headers,
+      body: options.body,
+      credentials: 'same-origin'
+    });
+    var text = await response.text();
+    var data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+    if (!response.ok) {
+      var error = new Error((data && data.error) || ('请求失败（' + response.status + '）'));
+      error.name = response.status === 401 ? 'Unauthorized' : 'HttpError';
+      throw error;
+    }
+    return data;
+  }
+
+  /* --------------------------------------------------------------- 事件 */
+
+  button.addEventListener('click', openDialog);
+  document.getElementById('live-close').addEventListener('click', closeDialog);
+  document.getElementById('live-cancel').addEventListener('click', closeDialog);
+  selectProvider.addEventListener('change', refreshLimits);
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    start();
+  });
+  document.getElementById('live-fab-stop').addEventListener('click', function () { stop('已停止直播'); });
+  dialog.addEventListener('cancel', function (event) { event.preventDefault(); closeDialog(); });
+  window.addEventListener('beforeunload', function (event) {
+    if (!live) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+
+  fillProviders();
+  refreshLimits();
+  button.hidden = false;
+})();

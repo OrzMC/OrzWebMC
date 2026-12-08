@@ -84,6 +84,8 @@ https://webclient.example.com/embed?version=26.3&server=wss%3A%2F%2Fdev.jokerhub
 
 - 默认**窗口模式**（最大 1180×820），右上角「全屏」切成铺满视口，「小窗」切回；不强制进入全屏。
 - 工具栏显示版本、服务器地址，提供「刷新」和回版本列表；`?full=1` 可直接以全屏模式打开。
+- 开启直播后，工具栏最右侧多一个「直播」按钮（见 [`live-streaming.md`](live-streaming.md)）；
+  推流中会在右上角显示「直播中 · 时长 · 码率」小浮标。
 - 内嵌客户端在首次加载时显示加载层（动画 + 已用时间 + 10–60 秒提示），客户端 HTML 加载完成后隐藏；客户端自身的启动画面随后接管。
 - 切「全屏 / 小窗」、点「刷新」之后会把 DOM 焦点交还给客户端 iframe：`keydown` 只发给当前有焦点的
   文档，焦点留在外层工具条上时游戏收不到任何按键（包括 `/`）。
@@ -160,6 +162,12 @@ WebMC.reload()
 | `WEBMC_ACCESS_TOKEN` | 空 | 非空则 `/play`、`/embed`、`/client` 需 `?token=` 或 Bearer |
 | `WEBMC_CORS_ORIGIN` | `*` | `/api/versions` 的 CORS |
 | `WEBMC_PUBLIC_BASE_URL` | 空 | API 返回绝对 play/embed URL 时使用 |
+| `WEBMC_LIVE_ENABLED` | `auto` | 直播总开关：`auto`（有令牌才开）/ `1` / `0` |
+| `WEBMC_STREAM_TOKEN` | 空 | 推流令牌（不配则复用 `WEBMC_ACCESS_TOKEN`；都没有 = 直播关闭） |
+| `WEBMC_LIVE_PROVIDERS` | 全部 | `bilibili,youtube,custom` 子集 |
+| `WEBMC_STREAM_ALLOWED_HOSTS` | B 站 + YouTube | 推流目标主机白名单（防 SSRF） |
+| `WEBMC_STREAM_MAX_SESSIONS` | `2` | 并发推流上限 |
+| `WEBMC_STREAM_MAX_HEIGHT` / `_MAX_BITRATE` | `1080` / `8000` | 画质上限 |
 
 ---
 
@@ -260,6 +268,8 @@ services:
 - **健康**：`/api/health`；Docker healthcheck 已内置。
 - **日志**：版本发现、补丁生成、请求错误；不记录 token。
 - **合规**：镜像/仓库零客户端；部署者自行获取；`data/versions` 不入 Git。
+- **直播**：推流入口需要令牌（未配则按钮不渲染）；目标主机受白名单约束（防 SSRF）；
+  串流密钥只驻内存、日志一律脱敏（`TargetUrl.redact()`）；单 IP 1 路、全局默认 2 路。
 
 ---
 

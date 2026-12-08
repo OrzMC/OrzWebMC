@@ -1,0 +1,283 @@
+package orzmc.webmc.live.ktor
+
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.call
+import io.ktor.server.plugins.origin
+import io.ktor.server.request.receiveText
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.delete
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.route
+import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.Frame
+import io.ktor.websocket.close
+import io.ktor.websocket.readText
+import io.ktor.websocket.send
+import io.ktor.util.pipeline.PipelineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import orzmc.webmc.live.LiveRelay
+import orzmc.webmc.live.provider.StreamProvider
+import orzmc.webmc.live.session.CreateSessionRequest
+import orzmc.webmc.live.session.CreateSessionResult
+import orzmc.webmc.live.session.LiveSession
+import orzmc.webmc.live.session.SessionState
+import org.slf4j.LoggerFactory
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+
+/**
+ * Ktor 绑定层：只有这一层依赖 Web 框架，`rtmp/`、`session/`、`provider/` 都与框架无关。
+ *
+ * 路由（全部挂在 `/live` 下）：
+ * - `GET  /live/api/providers`       平台目录与上限（需令牌）
+ * - `POST /live/api/sessions`        创建会话，返回一次性 ingest 路径（需令牌）
+ * - `DELETE /live/api/sessions/{id}` 主动停止（需令牌）
+ * - `WS   /live/ingest/{nonce}`      推流数据入口（nonce 一次性，60 秒内有效）
+ */
+internal fun Route.liveRoutes(relay: LiveRelay) {
+    val log = LoggerFactory.getLogger("orzmc.webmc.live")
+    val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
+
+    route("/live") {
+        get("/api/providers") {
+            if (!call.requireLiveToken(relay)) return@get
+            call.respondJson(
+                json.encodeToString(
+                    ProvidersResponse.serializer(),
+                    ProvidersResponse(
+                        providers = relay.catalog.all().map { it.toDto() },
+                        maxSessions = relay.config.maxSessions,
+                        activeSessions = relay.sessions.activeCount(),
+                        ingestPath = "/live/ingest/",
+                    ),
+                ),
+            )
+        }
+
+        post("/api/sessions") {
+            if (!call.requireLiveToken(relay)) return@post
+            val body = runCatching { json.decodeFromString(CreateSessionBody.serializer(), call.receiveText()) }
+                .getOrElse {
+                    call.respondJson(json.encodeToString(ErrorResponse.serializer(), ErrorResponse("请求格式错误")), HttpStatusCode.BadRequest)
+                    return@post
+                }
+            val result = relay.sessions.create(
+                CreateSessionRequest(
+                    provider = body.provider,
+                    key = body.key,
+                    height = body.height,
+                    fps = body.fps,
+                    bitrateKbps = body.bitrateKbps,
+                    audio = body.audio,
+                ),
+                call.clientIp(),
+            )
+            when (result) {
+                is CreateSessionResult.Ok -> {
+                    val session = result.session
+                    call.respondJson(
+                        json.encodeToString(
+                            CreateSessionResponse.serializer(),
+                            CreateSessionResponse(
+                                id = session.id,
+                                provider = session.provider.id,
+                                ingestPath = "/live/ingest/${result.nonce}",
+                                expiresInSec = relay.config.nonceTtl.inWholeSeconds.toInt(),
+                                height = session.height,
+                                fps = session.fps,
+                                bitrateKbps = session.bitrateKbps,
+                            ),
+                        ),
+                        HttpStatusCode.Created,
+                    )
+                }
+                is CreateSessionResult.Rejected -> {
+                    log.info("live session rejected: {} {}", result.status, result.message)
+                    call.respondJson(
+                        json.encodeToString(ErrorResponse.serializer(), ErrorResponse(result.message)),
+                        HttpStatusCode.fromValue(result.status),
+                    )
+                }
+            }
+        }
+
+        delete("/api/sessions/{id}") {
+            if (!call.requireLiveToken(relay)) return@delete
+            val id = call.parameters["id"]
+            val removed = relay.sessions.stop(id.orEmpty())
+            call.respondJson(
+                json.encodeToString(StoppedResponse.serializer(), StoppedResponse(removed)),
+                if (removed) HttpStatusCode.OK else HttpStatusCode.NotFound,
+            )
+        }
+
+        webSocket("/ingest/{nonce}") {
+            val session = relay.sessions.consumeNonce(call.parameters["nonce"])
+            if (session == null) {
+                close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "invalid nonce"))
+                return@webSocket
+            }
+            session.start()
+            log.info("live ingest connected: id={} ip={} target={}", session.id, session.clientIp, session.redactedUrl)
+
+            val ticker = launch {
+                while (isActive) {
+                    send(Frame.Text(json.encodeToString(StatsMessage.serializer(), session.toStatsMessage())))
+                    delay(1000)
+                }
+            }
+            try {
+                for (frame in incoming) {
+                    when (frame) {
+                        is Frame.Binary -> session.feed(frame.data)
+                        is Frame.Text -> {
+                            if (frame.readText().contains("\"stop\"")) {
+                                session.stop("前端主动停止")
+                            }
+                        }
+                        else -> Unit
+                    }
+                    if (session.state == SessionState.FAILED || session.state == SessionState.STOPPED) break
+                }
+            } finally {
+                ticker.cancel()
+                if (session.state == SessionState.CONNECTING || session.state == SessionState.LIVE) {
+                    session.stop("推流连接已关闭")
+                }
+                relay.sessions.remove(session)
+                log.info("live ingest closed: id={}", session.id)
+            }
+        }
+    }
+}
+
+private suspend fun ApplicationCall.requireLiveToken(relay: LiveRelay): Boolean {
+    if (!relay.enabled) {
+        respondJson("""{"error":"live disabled"}""", HttpStatusCode.NotFound)
+        return false
+    }
+    val provided = request.headers["X-Live-Token"]
+        ?: request.queryParameters["token"]
+        ?: request.headers[HttpHeaders.Authorization]?.removePrefix("Bearer ")?.trim()
+    val expected = relay.config.token ?: return false.also { respondUnauthorized() }
+    val ok = provided != null && MessageDigest.isEqual(
+        provided.toByteArray(StandardCharsets.UTF_8),
+        expected.toByteArray(StandardCharsets.UTF_8),
+    )
+    if (!ok) {
+        respondUnauthorized()
+        return false
+    }
+    return true
+}
+
+private suspend fun ApplicationCall.respondUnauthorized() {
+    respondJson("""{"error":"missing or invalid live token"}""", HttpStatusCode.Unauthorized)
+}
+
+private fun ApplicationCall.clientIp(): String {
+    val forwarded = request.headers["X-Forwarded-For"]?.substringBefore(',')?.trim()
+    return forwarded?.takeIf { it.isNotEmpty() } ?: request.origin.remoteAddress
+}
+
+private suspend fun ApplicationCall.respondJson(body: String, status: HttpStatusCode = HttpStatusCode.OK) {
+    response.headers.append(HttpHeaders.CacheControl, "no-store")
+    respondText(body, ContentType.Application.Json, status)
+}
+
+private fun StreamProvider.toDto() = ProviderDto(
+    id = id,
+    name = name,
+    keyLabel = keyLabel,
+    keyHint = keyHint,
+    helpUrl = helpUrl,
+    maxHeight = maxHeight,
+    maxFps = maxFps,
+    maxBitrateKbps = maxBitrateKbps,
+    note = note,
+)
+
+private fun LiveSession.toStatsMessage() = StatsMessage(
+    type = "stats",
+    id = id,
+    provider = provider.id,
+    state = state.name.lowercase(),
+    error = error,
+    uptimeMs = stats().uptimeMs,
+    kbps = stats().kbps,
+    bytesSent = stats().bytesSent,
+    height = height,
+    fps = fps,
+)
+
+@Serializable
+internal data class CreateSessionBody(
+    val provider: String = "",
+    val key: String = "",
+    val height: Int? = null,
+    val fps: Int? = null,
+    val bitrateKbps: Int? = null,
+    val audio: Boolean = true,
+)
+
+@Serializable
+internal data class CreateSessionResponse(
+    val id: String,
+    val provider: String,
+    val ingestPath: String,
+    val expiresInSec: Int,
+    val height: Int,
+    val fps: Int,
+    val bitrateKbps: Int,
+)
+
+@Serializable
+internal data class ProvidersResponse(
+    val providers: List<ProviderDto>,
+    val maxSessions: Int,
+    val activeSessions: Int,
+    val ingestPath: String,
+)
+
+@Serializable
+internal data class ProviderDto(
+    val id: String,
+    val name: String,
+    val keyLabel: String,
+    val keyHint: String,
+    val helpUrl: String,
+    val maxHeight: Int,
+    val maxFps: Int,
+    val maxBitrateKbps: Int,
+    val note: String,
+)
+
+@Serializable
+internal data class ErrorResponse(val error: String)
+
+@Serializable
+internal data class StoppedResponse(val stopped: Boolean)
+
+@Serializable
+internal data class StatsMessage(
+    val type: String,
+    val id: String,
+    val provider: String,
+    val state: String,
+    val error: String? = null,
+    val uptimeMs: Long,
+    val kbps: Int,
+    val bytesSent: Long,
+    val height: Int,
+    val fps: Int,
+)

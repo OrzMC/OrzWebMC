@@ -9,6 +9,7 @@ import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 class RoutesTest {
 
@@ -108,5 +109,33 @@ class RoutesTest {
         assertEquals(HttpStatusCode.Unauthorized, client.get("/play/raw?version=26.3").status)
         assertEquals(HttpStatusCode.OK, client.get("/play/raw?version=26.3&token=secret").status)
         assertEquals(HttpStatusCode.OK, client.get("/api/versions").status)
+    }
+
+    @Test
+    fun liveButtonAppearsOnlyWhenEnabled() = testApplication {
+        val data = makeData()
+        val live = orzmc.webmc.live.LiveRelayConfig(token = "secret")
+        application { module(cfg(data, token = "secret").copy(live = live)) }
+
+        val play = client.get("/play?version=26.3&token=secret")
+        assertEquals(HttpStatusCode.OK, play.status)
+        assertContains(play.bodyAsText(), "id=\"live\"")
+        assertContains(play.bodyAsText(), "直播")
+        assertContains(play.bodyAsText(), "window.__webmcLive")
+        assertContains(play.headers["Permissions-Policy"].orEmpty(), "display-capture")
+
+        val health = client.get("/api/health")
+        assertContains(health.bodyAsText(), "\"live\"")
+    }
+
+    @Test
+    fun liveButtonHiddenWhenNotConfigured() = testApplication {
+        val data = makeData()
+        application { module(cfg(data)) }
+
+        val play = client.get("/play?version=26.3")
+        assertEquals(HttpStatusCode.OK, play.status)
+        assertFalse(play.bodyAsText().contains("id=\"live\""))
+        assertFalse(play.bodyAsText().contains("__webmcLive"))
     }
 }

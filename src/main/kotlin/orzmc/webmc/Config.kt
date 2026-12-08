@@ -1,5 +1,6 @@
 package orzmc.webmc
 
+import orzmc.webmc.live.LiveRelayConfig
 import java.nio.file.Path
 
 /** 运行配置：优先环境变量；容器镜像只需挂载 /data 与少量环境变量。 */
@@ -13,10 +14,13 @@ data class Config(
     val accessToken: String?,
     val corsOrigin: String,
     val publicBaseUrl: String?,
+    /** 直播配置；null = 未启用（不注册路由、不渲染入口）。 */
+    val live: LiveRelayConfig? = null,
 ) {
     companion object {
         fun fromEnv(): Config {
             val port = env("WEBMC_PORT")?.toIntOrNull() ?: 8300
+            val accessToken = env("WEBMC_ACCESS_TOKEN")?.takeIf { it.isNotBlank() }
             return Config(
                 host = env("WEBMC_HOST") ?: "0.0.0.0",
                 port = port,
@@ -24,11 +28,43 @@ data class Config(
                 cacheDir = Path.of(env("WEBMC_CACHE_DIR") ?: (System.getProperty("java.io.tmpdir") + "/webmc-cache")),
                 defaultVersion = env("WEBMC_DEFAULT_VERSION")?.takeIf { it.isNotBlank() },
                 frameAncestors = env("WEBMC_FRAME_ANCESTORS")?.takeIf { it.isNotBlank() } ?: "*",
-                accessToken = env("WEBMC_ACCESS_TOKEN")?.takeIf { it.isNotBlank() },
+                accessToken = accessToken,
                 corsOrigin = env("WEBMC_CORS_ORIGIN")?.takeIf { it.isNotBlank() } ?: "*",
                 publicBaseUrl = env("WEBMC_PUBLIC_BASE_URL")?.trimEnd('/')?.takeIf { it.isNotBlank() },
+                live = liveFromEnv(accessToken),
             )
         }
+
+        /**
+         * 直播开关（三层里的「运行期」一层）：
+         * - `WEBMC_LIVE_ENABLED=0` 强制关闭；`=1` 强制开启（仍需令牌，否则内部会自行关闭）；
+         * - 不设置时 auto：配了 `WEBMC_STREAM_TOKEN`（或复用 `WEBMC_ACCESS_TOKEN`）才启用。
+         */
+        private fun liveFromEnv(accessToken: String?): LiveRelayConfig? {
+            val streamToken = env("WEBMC_STREAM_TOKEN")?.takeIf { it.isNotBlank() } ?: accessToken
+            val toggle = env("WEBMC_LIVE_ENABLED")?.trim()?.lowercase()
+            val enabled = when (toggle) {
+                "0", "false", "no", "off" -> false
+                null, "" -> streamToken != null
+                else -> true
+            }
+            if (!enabled) return null
+            return LiveRelayConfig(
+                token = streamToken,
+                allowedHosts = csv("WEBMC_STREAM_ALLOWED_HOSTS")
+                    ?.map { it.lowercase() }
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.toSet()
+                    ?: LiveRelayConfig.DEFAULT_ALLOWED_HOSTS,
+                providers = csv("WEBMC_LIVE_PROVIDERS")?.toSet() ?: emptySet(),
+                maxSessions = env("WEBMC_STREAM_MAX_SESSIONS")?.toIntOrNull()?.coerceIn(1, 8) ?: 2,
+                maxHeight = env("WEBMC_STREAM_MAX_HEIGHT")?.toIntOrNull()?.coerceIn(360, 2160) ?: 1080,
+                maxBitrateKbps = env("WEBMC_STREAM_MAX_BITRATE")?.toIntOrNull()?.coerceIn(500, 20_000) ?: 8000,
+            )
+        }
+
+        private fun csv(name: String): List<String>? =
+            env(name)?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.takeIf { it.isNotEmpty() }
     }
 }
 

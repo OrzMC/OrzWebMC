@@ -7,11 +7,14 @@ plugins {
 }
 
 group = "orzmc.webmc"
-version = "0.1.3"
+version = "0.2.0"
 
 repositories { mavenCentral() }
 
 dependencies {
+    // 直播能力是独立子模块（可整体搬走/复用）；未配置令牌时它不注册任何路由。
+    implementation(project(":live"))
+
     implementation("io.ktor:ktor-server-core-jvm:3.6.1")
     implementation("io.ktor:ktor-server-netty-jvm:3.6.1")
     implementation("io.ktor:ktor-server-content-negotiation-jvm:3.6.1")

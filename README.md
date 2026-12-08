@@ -79,6 +79,24 @@ https://webclient.example.com/play?version=26.3&server=wss%3A%2F%2Fyour-host%3A4
   官方可用版本：`1.8.8`（47）、`1.12.2`（340）、`26.2`（776）、`26.3`（777）。
   1.8.8/1.12.2 的 `meta.json` 必须写 `"inject": "joinServer"`（否则深链不会自动连服）。
 
+### 直播（可选，B 站 / YouTube）
+
+`/play` 工具栏最右侧有「直播」按钮：选平台、粘贴串流密钥即可把当前游戏画面推出去。
+**算力在浏览器**（WebCodecs 编 H.264/AAC），服务端只做 `FLV tag → RTMP 消息` 的字节泵，
+不转码、不带 ffmpeg，每路约占 0.5% CPU。
+
+```bash
+# 启用直播（不配令牌则完全不注册直播路由、不渲染按钮）
+WEBMC_STREAM_TOKEN=change-me docker compose up -d
+# 也可复用现有入口令牌：只配 WEBMC_ACCESS_TOKEN 即自动启用
+```
+
+1. B 站：直播中心 → 开播设置，复制「串流密钥」（以 `?streamname=` 开头）；
+2. YouTube：Studio → 直播 → 直播设置，复制「串流密钥」；
+3. `/play` → 「直播」→ 选平台 → 粘密钥 → 开始 → 在系统弹框里选当前标签页并勾选「分享音频」。
+
+详见 [`docs/live-streaming.md`](docs/live-streaming.md)（含能力矩阵、错误码、平台配置）。
+
 ---
 
 ## 3. 数据目录
@@ -111,6 +129,10 @@ data/versions/
 | `GET /api/versions` | 版本清单 JSON（CORS） |
 | `GET /api/health` | 健康检查 |
 | `GET /client/<version>/<path>` | 版本目录内静态文件（白名单 + 防穿越） |
+| `GET /live/api/providers` | 直播平台清单（需 `X-Live-Token`；未启用返回 404） |
+| `POST /live/api/sessions` | 创建推流会话，返回一次性 `ingestPath`（需令牌） |
+| `WS /live/ingest/{nonce}` | 推流数据入口（nonce 一次性、60 秒有效） |
+| `DELETE /live/api/sessions/{id}` | 停止推流（幂等，需令牌） |
 
 深链/外嵌示例：
 
@@ -121,8 +143,10 @@ data/versions/
 
 配置（环境变量）：`WEBMC_DATA_DIR`、`WEBMC_CACHE_DIR`、`WEBMC_PORT`、
 `WEBMC_DEFAULT_VERSION`、`WEBMC_FRAME_ANCESTORS`、`WEBMC_ACCESS_TOKEN`、
-`WEBMC_CORS_ORIGIN`、`WEBMC_PUBLIC_BASE_URL`。完整说明见
-[`docs/client-hosting-service.md`](docs/client-hosting-service.md) §4。
+`WEBMC_CORS_ORIGIN`、`WEBMC_PUBLIC_BASE_URL`；直播：`WEBMC_STREAM_TOKEN`、
+`WEBMC_LIVE_ENABLED`、`WEBMC_LIVE_PROVIDERS`、`WEBMC_STREAM_ALLOWED_HOSTS`、
+`WEBMC_STREAM_MAX_SESSIONS/MAX_HEIGHT/MAX_BITRATE`。完整说明见
+[`docs/client-hosting-service.md`](docs/client-hosting-service.md) §4 与 [`docs/live-streaming.md`](docs/live-streaming.md) §6。
 
 ---
 
@@ -142,6 +166,8 @@ data/versions/
 | 文档 | 内容 |
 |---|---|
 | [`docs/client-hosting-service.md`](docs/client-hosting-service.md) | **本服务**：接口/配置/部署/外嵌/集成/测试 |
+| [`docs/live-streaming.md`](docs/live-streaming.md) | **直播推流**：链路、平台配置、能力矩阵、配置、安全、验收 |
+| [`live/README.md`](live/README.md) | 直播组件（`:live`）自身说明与独立复用示例 |
 | [`docs/self-hosted-client.md`](docs/self-hosted-client.md) | 手工兜底方案：官方 26.3 资产、patch、Caddy、首次体验、风险 |
 | [`docs/deployment.md`](docs/deployment.md) | （旧）协议网关部署手册（暂缓） |
 | [`docs/eaglercraft-internals.md`](docs/eaglercraft-internals.md) | Eaglercraft 原理/握手/帧/限制 |
@@ -154,10 +180,15 @@ data/versions/
 ## 7. 开发
 
 ```bash
-./gradlew test          # 单元/路由测试（假客户端 fixture）
-./gradlew installDist   # 本地运行产物
+./gradlew test          # 单元/路由测试（含 :live 的 AMF0/chunk/FLV/假 RTMP 端到端）
+./gradlew installDist   # 本地运行产物（含 :live 依赖）
+./gradlew :live:publishToMavenLocal   # 把直播组件发布到本地 Maven，供其它项目复用
 docker build -t orzmc-webmc:dev .
 ```
+
+- 项目结构：根项目是 Web 客户端托管服务；`live/` 是**独立可插拔**的直播组件
+  （不依赖宿主代码，由 `:live` 的 `BoundaryTest` 守护），可整体搬走复用。
+- 未配置直播令牌时，`:live` 不注册任何路由，产物里也不会有直播按钮。
 
 - 语言/构建：Kotlin 2.4.21、Gradle 9.9.0、JDK 17（镜像运行时 JDK 25 LTS，兼容 21+）。
 - 客户端文件**不参与**测试与构建；测试只用几十字节的假 HTML。

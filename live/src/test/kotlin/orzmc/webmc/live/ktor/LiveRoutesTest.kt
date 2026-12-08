@@ -1,0 +1,174 @@
+package orzmc.webmc.live.ktor
+
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.server.testing.testApplication
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.Frame
+import io.ktor.websocket.send
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import orzmc.webmc.live.LiveRelay
+import orzmc.webmc.live.LiveRelayConfig
+import orzmc.webmc.live.flv.FlvTag
+import orzmc.webmc.live.provider.ProviderCatalog
+import orzmc.webmc.live.provider.TargetUrl
+import orzmc.webmc.live.rtmp.StreamSink
+import orzmc.webmc.live.session.SessionManager
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+private class RecordingSink : StreamSink {
+    val tags = mutableListOf<FlvTag>()
+
+    override fun connectAndPublish() = Unit
+
+    override fun sendTag(tag: FlvTag) {
+        synchronized(tags) { tags += tag }
+    }
+
+    override fun close() = Unit
+}
+
+class LiveRoutesTest {
+
+    private fun relay(token: String?, sink: RecordingSink): LiveRelay {
+        val cfg = LiveRelayConfig(token = token)
+        val catalog = ProviderCatalog.default(cfg)
+        return LiveRelay(cfg, catalog, SessionManager(cfg, catalog) { sink })
+    }
+
+    @Test
+    fun providersRequireToken() = testApplication {
+        val relay = relay("secret", RecordingSink())
+        application { relay.install(this) }
+
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/live/api/providers").status)
+
+        val ok = client.get("/live/api/providers") { header("X-Live-Token", "secret") }
+        assertEquals(HttpStatusCode.OK, ok.status)
+        assertContains(ok.bodyAsText(), "bilibili")
+        assertContains(ok.bodyAsText(), "youtube")
+    }
+
+    @Test
+    fun disabledRelayIsInvisible() = testApplication {
+        val relay = relay(null, RecordingSink())
+        application { relay.install(this) }
+        assertEquals(HttpStatusCode.NotFound, client.get("/live/api/providers").status)
+    }
+
+    @Test
+    fun rejectsUnsafeCustomTargetAndUnknownProvider() = testApplication {
+        val relay = relay("secret", RecordingSink())
+        application { relay.install(this) }
+
+        val unsafe = client.post("/live/api/sessions") {
+            header("X-Live-Token", "secret")
+            contentType(ContentType.Application.Json)
+            setBody("""{"provider":"custom","key":"rtmp://127.0.0.1:1935/live/x"}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, unsafe.status)
+
+        val unknown = client.post("/live/api/sessions") {
+            header("X-Live-Token", "secret")
+            contentType(ContentType.Application.Json)
+            setBody("""{"provider":"twitch","key":"x"}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, unknown.status)
+    }
+
+    @Test
+    fun streamsBrowserChunksIntoRtmpSink() = testApplication {
+        val sink = RecordingSink()
+        val relay = relay("secret", sink)
+        application { relay.install(this) }
+
+        val created = client.post("/live/api/sessions") {
+            header("X-Live-Token", "secret")
+            contentType(ContentType.Application.Json)
+            setBody("""{"provider":"bilibili","key":"?streamname=live_1&key=abc","height":720,"fps":30,"bitrateKbps":2500}""")
+        }
+        assertEquals(HttpStatusCode.Created, created.status)
+        val body = Json.parseToJsonElement(created.bodyAsText()).jsonObject
+        val ingestPath = body["ingestPath"]!!.jsonPrimitive.content
+        assertTrue(ingestPath.startsWith("/live/ingest/"))
+
+        val wsClient = createClient { install(WebSockets) }
+        wsClient.webSocket(ingestPath) {
+            send(Frame.Binary(true, flvVideo()))
+            val deadline = System.currentTimeMillis() + 5_000
+            while (System.currentTimeMillis() < deadline && synchronized(sink.tags) { sink.tags.isEmpty() }) {
+                delay(50)
+            }
+        }
+
+        val tags = synchronized(sink.tags) { sink.tags.toList() }
+        assertTrue(tags.isNotEmpty(), "服务端没有把分片转成 RTMP 消息")
+        assertEquals(9, tags.first().type)
+
+        // 会话在 WS 关闭后应被回收
+        val deadline = System.currentTimeMillis() + 3_000
+        while (System.currentTimeMillis() < deadline && relay.sessions.all().isNotEmpty()) {
+            delay(50)
+        }
+        assertTrue(relay.sessions.all().isEmpty())
+    }
+
+    @Test
+    fun nonceIsSingleUse() = testApplication {
+        val relay = relay("secret", RecordingSink())
+        application { relay.install(this) }
+
+        val created = client.post("/live/api/sessions") {
+            header("X-Live-Token", "secret")
+            contentType(ContentType.Application.Json)
+            setBody("""{"provider":"bilibili","key":"?streamname=live_1&key=abc"}""")
+        }
+        val ingestPath = Json.parseToJsonElement(created.bodyAsText()).jsonObject["ingestPath"]!!.jsonPrimitive.content
+
+        val wsClient = createClient { install(WebSockets) }
+        wsClient.webSocket(ingestPath) { /* 用掉 nonce */ }
+
+        var rejected = false
+        var closeCode = -1
+        try {
+            wsClient.webSocket(ingestPath) {
+                try {
+                    for (frame in incoming) { /* 期望服务端立即关闭 */ }
+                } catch (_: Exception) {
+                    // 连接被异常关闭也算拒绝
+                }
+                closeCode = closeReason.await()?.code?.toInt() ?: -1
+            }
+        } catch (_: Exception) {
+            rejected = true
+        }
+        assertTrue(
+            rejected || closeCode == CloseReason.Codes.VIOLATED_POLICY.code.toInt(),
+            "同一个 nonce 不应能建立第二次推流（closeCode=$closeCode）",
+        )
+    }
+
+    private fun flvVideo(): ByteArray {
+        val payload = byteArrayOf(0x17, 0, 0, 0, 0, 1, 2, 3)
+        val tag = ByteArray(11 + payload.size + 4)
+        tag[0] = 9
+        tag[3] = payload.size.toByte()
+        payload.copyInto(tag, 11)
+        val header = byteArrayOf('F'.code.toByte(), 'L'.code.toByte(), 'V'.code.toByte(), 1, 1, 0, 0, 0, 9, 0, 0, 0, 0)
+        return header + tag
+    }
+}

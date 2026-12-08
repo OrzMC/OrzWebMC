@@ -1,0 +1,48 @@
+package orzmc.webmc.live
+
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * 直播组件的纯配置对象：**不读环境变量、不依赖 webmc**。
+ *
+ * 宿主项目（webmc 或其它项目）自己把 env/配置文件映射到这里，再交给 [LiveRelay]。
+ * [token] 为空即视为关闭直播能力：不注册路由、不渲染入口、不占用任何资源。
+ */
+data class LiveRelayConfig(
+    /** 推流控制令牌；为空 = 功能关闭。 */
+    val token: String? = null,
+    /** 允许推流的目标主机（白名单，防 SSRF）。 */
+    val allowedHosts: Set<String> = DEFAULT_ALLOWED_HOSTS,
+    /** 只暴露指定平台 id；空集合 = 全部内置平台。 */
+    val providers: Set<String> = emptySet(),
+    /** 同时进行的推流会话上限。 */
+    val maxSessions: Int = 2,
+    /** 单个来源 IP 的推流会话上限。 */
+    val maxSessionsPerIp: Int = 1,
+    /** 全局分辨率/帧率/码率上限（与平台自身上限取小）。 */
+    val maxHeight: Int = 1080,
+    val maxFps: Int = 60,
+    val maxBitrateKbps: Int = 8000,
+    /** 单个会话待发队列上限（字节）；超限判定上行不足并终止会话。 */
+    val queueBytes: Int = 4 * 1024 * 1024,
+    /** 创建会话后必须在此时长内建立推流连接。 */
+    val nonceTtl: Duration = 60.seconds,
+    /** 无数据超时：超过该时长没有收到任何媒体分片就结束会话。 */
+    val idleTimeout: Duration = 30.seconds,
+    /** 连接平台 RTMP(S) 的超时。 */
+    val connectTimeout: Duration = 8.seconds,
+) {
+    val enabled: Boolean get() = !token.isNullOrBlank()
+
+    companion object {
+        /** 内置平台的推流入口主机（B 站 / YouTube）。 */
+        val DEFAULT_ALLOWED_HOSTS: Set<String> = setOf(
+            "live-push.bilivideo.com",
+            "live-push-hw.bilivideo.com",
+            "*.bilivideo.com",
+            "a.rtmp.youtube.com",
+            "a.rtmps.youtube.com",
+        )
+    }
+}

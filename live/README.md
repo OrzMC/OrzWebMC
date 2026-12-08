@@ -1,0 +1,55 @@
+# webmc-live — 浏览器推流到 RTMP 的独立组件
+
+> 从 `OrzWebMC` 里独立出来的直播能力：**浏览器编码（WebCodecs）+ 服务端只做 `FLV tag → RTMP 消息` 的字节泵**。
+> 不依赖宿主项目（边界由 `BoundaryTest` 守住），可作为独立组件被其它 Kotlin 项目复用。
+
+## 组成
+
+```
+orzmc/webmc/live/
+├── LiveRelay.kt        # 门面：install(application) / renderButton|Dialog|Script() / status() / close()
+├── LiveRelayConfig.kt  # 纯配置（token / 白名单 / 上限 / 队列），不读环境变量
+├── provider/           # 平台 SPI：StreamProvider / ProviderCatalog / TargetUrl(校验+脱敏)
+├── flv/                # FLV tag 解析（输入）
+├── rtmp/               # AMF0 / 握手 / chunk 编解码 / RtmpClient / StreamSink 接口
+├── session/            # LiveSession（队列+看门狗）/ SessionManager（限额+nonce）
+├── ktor/               # 唯一依赖 Ktor 的层：路由 + WebSocket
+└── resources/orzmc/webmc/live/{live.js,live.css,live-dialog.html,live-button.html}
+```
+
+依赖方向只有 `宿主 → live`；`live` 不 import 任何宿主类型（`BoundaryTest` 会扫描源码）。
+
+## 在 webmc 里怎么接（3 行）
+
+```kotlin
+val live = LiveRelay(cfg.live)        // 1. 配置（token 为空 = 关闭）
+live.install(application)             // 2. 路由 + WebSocket
+page.append(live.renderButtonHtml(), live.renderDialogHtml(), live.renderStyles(), live.renderScript())
+```
+
+## 在别的 Kotlin 项目里复用
+
+```kotlin
+// 只想要推流能力，不要 Ktor：
+val sessions = SessionManager(LiveRelayConfig(token = "…"))
+val created = sessions.create(CreateSessionRequest("bilibili", "?streamname=…&key=…"), clientIp)
+val session = sessions.consumeNonce((created as CreateSessionResult.Ok).nonce)!!
+session.start()
+session.feed(flvChunk)   // 浏览器/其它来源给的 FLV tag 字节
+session.stop()
+
+// 想换出口（多平台同播、落盘、打到自己的中转）：实现 StreamSink 后注入 SessionManager
+val sessions2 = SessionManager(cfg, ProviderCatalog.default(cfg)) { target -> MyMultiSink(target) }
+```
+
+```bash
+./gradlew :live:publishToMavenLocal   # 产出 orzmc.webmc:webmc-live:0.2.0（仅本地，不发布中央仓库）
+```
+
+## 约定
+
+- `StreamSink` 是唯一出口抽象；默认实现 `RtmpClient`（simple handshake + AMF0 + chunk）。
+- 配置不读环境变量：宿主自己把 env/配置文件映射成 `LiveRelayConfig`。
+- 队列满 = 判定上行不足并**终止会话**（不丢片，丢片会破坏 FLV 簇）；`idleTimeout` 收尾无数据会话。
+- 密钥只驻内存，日志/错误统一走 `TargetUrl.redact()`。
+- 前端只走 `getDisplayMedia` + WebCodecs；没有服务端转码兜底（见 `docs/live-streaming.md` §2）。

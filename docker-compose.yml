@@ -2,7 +2,7 @@ services:
   webmc:
     build: .
     # 也可用发布镜像：image: ghcr.io/orzmc/orzmc-webmc:0.1.3
-    image: orzmc-webmc:0.1.3
+    image: orzmc-webmc:0.2.0
     restart: unless-stopped
     ports:
       - "127.0.0.1:8300:8300"   # 只给反代；不要直接暴露公网
@@ -16,6 +16,19 @@ services:
       # WEBMC_ACCESS_TOKEN: "change-me"
       # 可选：默认版本（否则用数据目录里排序最后的版本）
       # WEBMC_DEFAULT_VERSION: "26.3"
+      # ---- 直播（可选，不配则不注册任何直播路由/按钮）----
+      # 推流控制令牌：配了它就自动启用直播；也可复用上面的 WEBMC_ACCESS_TOKEN
+      # WEBMC_STREAM_TOKEN: "change-me-live"
+      # 显式开关：auto（默认，有令牌才开） / 1 / 0
+      # WEBMC_LIVE_ENABLED: "auto"
+      # 只开某些平台：bilibili,youtube（默认全部）
+      # WEBMC_LIVE_PROVIDERS: "bilibili,youtube"
+      # 允许推流的主机白名单（防 SSRF，逗号分隔，支持 *.example.com）
+      # WEBMC_STREAM_ALLOWED_HOSTS: "live-push.bilivideo.com,*.bilivideo.com,a.rtmp.youtube.com,a.rtmps.youtube.com"
+      # 并发上限 / 画质上限
+      # WEBMC_STREAM_MAX_SESSIONS: "2"
+      # WEBMC_STREAM_MAX_HEIGHT: "1080"
+      # WEBMC_STREAM_MAX_BITRATE: "8000"
 
 # 数据目录（用户自己放客户端，镜像不含客户端本体）：
 #   webmc-data/versions/26.3/client.html
