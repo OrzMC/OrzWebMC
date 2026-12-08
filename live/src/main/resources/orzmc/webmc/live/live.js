@@ -208,33 +208,42 @@
   }
 
   async function pickVideoConfig(width, height, fps, bitrateKbps) {
-    var candidates = ['avc1.42001f', 'avc1.4d401f', 'avc1.64001f', 'avc1.42E01E'];
-    for (var i = 0; i < candidates.length; i++) {
-      var config = {
-        codec: candidates[i],
-        width: width,
-        height: height,
-        bitrate: bitrateKbps * 1000,
-        framerate: fps,
-        latencyMode: 'realtime',
-        hardwareAcceleration: 'prefer-hardware',
-        avc: { format: 'avc' }
-      };
-      try {
-        var support = await VideoEncoder.isConfigSupported(config);
-        if (support && support.supported) return config;
-      } catch (e) { /* 换下一个 profile */ }
+    var codecs = ['avc1.42001f', 'avc1.4d401f', 'avc1.64001f', 'avc1.42E01E'];
+    var modes = ['prefer-hardware', 'no-preference'];
+    for (var m = 0; m < modes.length; m++) {
+      for (var i = 0; i < codecs.length; i++) {
+        var config = {
+          codec: codecs[i],
+          width: width,
+          height: height,
+          bitrate: bitrateKbps * 1000,
+          framerate: fps,
+          latencyMode: 'realtime',
+          hardwareAcceleration: modes[m],
+          avc: { format: 'avc' }
+        };
+        try {
+          var support = await VideoEncoder.isConfigSupported(config);
+          if (support && support.supported) return support.config || config;
+        } catch (e) { /* 换下一个 profile / 软编 */ }
+      }
     }
     return null;
   }
 
   async function pickAudioConfig() {
     if (!window.AudioEncoder) return null;
-    var config = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 };
-    try {
-      var support = await AudioEncoder.isConfigSupported(config);
-      if (support && support.supported) return config;
-    } catch (e) { /* 无 AAC 编码器 */ }
+    var candidates = [
+      { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 },
+      { codec: 'mp4a.40.2', sampleRate: 44100, numberOfChannels: 2, bitrate: 128000 },
+      { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 1, bitrate: 96000 }
+    ];
+    for (var i = 0; i < candidates.length; i++) {
+      try {
+        var support = await AudioEncoder.isConfigSupported(candidates[i]);
+        if (support && support.supported) return support.config || candidates[i];
+      } catch (e) { /* 无 AAC 编码器 */ }
+    }
     return null;
   }
 

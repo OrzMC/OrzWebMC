@@ -9,10 +9,14 @@ import org.slf4j.LoggerFactory
 import java.io.Closeable
 import kotlin.time.Duration.Companion.seconds
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.install
 import io.ktor.server.application.pluginOrNull
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * 直播能力的门面：宿主只需要 3 个调用 ——
@@ -51,6 +55,17 @@ class LiveRelay(
             }
         }
         app.routing { liveRoutes(this@LiveRelay) }
+        // 回收「建了会但没有连 WS」的残留（用户取消屏幕共享、关闭页面等）。
+        val watchdog = app.launch {
+            while (isActive) {
+                delay(15_000)
+                sessions.sweepExpired()
+            }
+        }
+        app.environment.monitor.subscribe(ApplicationStopped) {
+            watchdog.cancel()
+            close()
+        }
         log.info(
             "live enabled: providers={} maxSessions={}",
             catalog.all().joinToString(",") { it.id },

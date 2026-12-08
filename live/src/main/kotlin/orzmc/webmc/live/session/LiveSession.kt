@@ -122,7 +122,6 @@ class LiveSession internal constructor(
         synchronized(this) {
             if (state == SessionState.STOPPED) return
             state = SessionState.STOPPED
-            if (error == null) error = null
             log.info("live session {} stopped: {}", id, reason)
         }
         cleanup()
