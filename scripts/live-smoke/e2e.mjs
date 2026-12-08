@@ -18,9 +18,17 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
 const args = new Map();
-for (let i = 2; i < process.argv.length; i += 2) {
-  const key = process.argv[i].replace(/^--/, '');
-  args.set(key, process.argv[i + 1]);
+for (let i = 2; i < process.argv.length; i++) {
+  const a = process.argv[i];
+  if (!a.startsWith('--')) continue;
+  const key = a.slice(2);
+  const next = process.argv[i + 1];
+  if (next === undefined || next.startsWith('--')) {
+    args.set(key, true); // 开关型参数，如 --preview
+  } else {
+    args.set(key, next);
+    i++;
+  }
 }
 const pageUrl = args.get('url');
 const streamKey = args.get('key');
@@ -28,6 +36,7 @@ const mode = args.get('mode') || 'canvas';
 const cdpPort = Number(args.get('cdp') || 9333);
 const chromePath = args.get("chrome") || defaultChrome();
 const holdMs = Number(args.get("hold") || 4) * 1000;
+const wantPreview = args.has("preview");
 
 if (!pageUrl || !streamKey) {
   console.error('缺少 --url / --key，见文件头注释');
@@ -143,6 +152,32 @@ async function run() {
   // 保持推流一段时间（默认 4 秒），便于人工/脚本观察码率与资源占用
   await sleep(holdMs);
 
+  // 可选：打开本地预览（Ctrl+Shift+L），断言面板有真实像素
+  let preview = null;
+  if (wantPreview) {
+    const mods = 10; // Ctrl(2) + Shift(8)
+    await s('Input.dispatchKeyEvent', { type: 'keyDown', modifiers: mods, key: 'L', code: 'KeyL', windowsVirtualKeyCode: 76, nativeVirtualKeyCode: 76 });
+    await s('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: mods, key: 'L', code: 'KeyL', windowsVirtualKeyCode: 76, nativeVirtualKeyCode: 76 });
+    await sleep(3000);
+    preview = await evalJs(`(function(){
+      var p = document.getElementById('live-preview');
+      var c = document.getElementById('live-preview-canvas');
+      if (!p || !c) return { error: 'no preview panel' };
+      var nonBlank = 0;
+      try {
+        var d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        for (var i = 0; i < d.length; i += 4 * 97) { if (d[i] > 8 || d[i + 1] > 8 || d[i + 2] > 8) nonBlank++; }
+      } catch (e) { return { error: e.message }; }
+      return {
+        visible: !p.hidden,
+        title: document.getElementById('live-preview-title').textContent,
+        stats: document.getElementById('live-preview-stats').textContent,
+        size: [c.width, c.height],
+        nonBlank: nonBlank
+      };
+    })()`);
+  }
+
   const result = await evalJs(`(function () {
     var out = {};
     out.message = document.getElementById('live-message').textContent;
@@ -154,5 +189,6 @@ async function run() {
   })()`);
 
   const live = !!(result && result.debug && result.debug.state === 'live' && result.debug.bytes > 0);
-  return { ok: live, startedWith: started && started.message, ...result };
+  const previewOk = !wantPreview || !!(preview && preview.visible && preview.nonBlank > 0);
+  return { ok: live && previewOk, startedWith: started && started.message, ...result, preview };
 }

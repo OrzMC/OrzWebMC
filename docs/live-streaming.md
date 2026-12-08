@@ -460,3 +460,31 @@ __webmcLiveDebug().encode
 编码出问题不会再打断整场直播：音频失败只关音频；视频编码器重建失败则保留原档继续推。
 
 `.live-auto` 是这行摘要的样式；`__webmcLiveDebug().encode` 可随时查看实际 `{codec,width,height,bitrate}`。
+
+---
+
+## 15. 本地预览（Ctrl+Shift+L，纯前端）
+
+调试/对比画质不需要平台密钥，也不需要服务端参与。
+
+| 场景 | 快捷键行为 | 看到的内容 | 服务端开销 |
+|---|---|---|---|
+| 推流中 | 打开/关闭「编码后画质」预览 | 把 **已编码的 H.264** 用 `VideoDecoder` 解回来播放 —— 与观众看到的一致（码率低时能看到块效应） | 0（不新增请求） |
+| 未推流 | 打开/关闭「仅采集」预览 | 直接预览同源 canvas（不编码、不建会话、不连 RTMP） | **0**（服务端完全不知情） |
+
+实现要点：
+
+- 预览面板固定在右下角，显示 `分辨率 · fps · 目标码率 · 丢帧`；
+- 快捷键同时挂在顶层页面和游戏 iframe 上（焦点在游戏里也能触发）；
+- 编码预览复用编码器输出（`decoderConfig` 会被记住，切档后自动重建解码器）；
+- 解码/渲染失败只关预览，**绝不影响推流**；
+- 「仅采集」模式必须从 `<video>`（`canvas.captureStream()`）取帧：WebGL canvas 未开 `preserveDrawingBuffer` 时直接 `drawImage(canvas)` 会是黑屏。
+
+自动化断言：
+
+```bash
+node scripts/live-smoke/e2e.mjs --url … --key … --mode canvas --preview
+# 输出里的 preview.nonBlank > 0 且 visible=true 才算过（--preview 会把它计入 ok）
+```
+
+> 注意：`整个标签页` 模式下列表里的预览面板会出现在直播画面里（观众能看到缩略图）；用「游戏画面 + 声音」或「游戏画面」模式时不会。

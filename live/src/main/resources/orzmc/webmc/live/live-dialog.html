@@ -29,6 +29,7 @@
         <label><input type="checkbox" id="live-audio" checked> 采集游戏声音</label>
         <label><input type="checkbox" id="live-hidebar"> 推流时隐藏工具栏</label>
       </div>
+      <p class="live-warn">本地预览：推流中按 <b>Ctrl+Shift+L</b> 开关；未推流时按同一快捷键可只看采集画面（不占服务端）。</p>
       <p id="live-message" class="live-message" role="status" aria-live="polite"></p>
       <p class="live-warn">画面在您的设备上编码（WebCodecs），服务端只做字节转发。串流密钥只用于本次推流，不保存、不回显；关闭页面即停止。</p>
     </div>
@@ -38,6 +39,14 @@
     </footer>
   </form>
 </dialog>
+<div id="live-preview" class="live-preview" hidden>
+  <header class="live-preview-head">
+    <span id="live-preview-title">本地预览</span>
+    <button type="button" id="live-preview-close" aria-label="关闭预览">×</button>
+  </header>
+  <canvas id="live-preview-canvas" width="480" height="270"></canvas>
+  <div id="live-preview-stats" class="live-preview-stats">—</div>
+</div>
 <div id="live-fab" class="live-fab" hidden>
   <span class="live-dot" aria-hidden="true"></span>
   <span id="live-fab-text">直播中</span>

@@ -34,6 +34,12 @@
   var fabText = document.getElementById('live-fab-text');
   var shell = document.querySelector(cfg.shellSelector || '#shell');
   var frame = document.querySelector(cfg.iframeSelector || '#game');
+  var previewPanel = document.getElementById('live-preview');
+  var previewCanvas = document.getElementById('live-preview-canvas');
+  var previewCtx = previewCanvas ? previewCanvas.getContext('2d') : null;
+  var previewStats = document.getElementById('live-preview-stats');
+  var previewTitle = document.getElementById('live-preview-title');
+  var previewClose = document.getElementById('live-preview-close');
 
   var live = null; // 当前推流状态
   var hasEncoder = !!(window.VideoEncoder && window.VideoFrame);
@@ -230,6 +236,230 @@
     if (!frame) return;
     try { frame.contentWindow.focus(); } catch (e) { try { frame.focus(); } catch (e2) {} }
   }
+
+  /* ------------------------------------------- 本地预览（纯前端，不经过服务端） */
+
+  // 推流中：把编码后的 H.264 解回来 → 看到的就是观众拿到的画质；
+  // 未推流：直接预览采集画面（不编码、不建会话、服务端完全不知情）。
+  var preview = {
+    mode: null,        // 'encoded' | 'raw'
+    decoder: null,
+    descKey: '',
+    frames: 0,
+    fpsAt: 0,
+    fps: 0,
+    rawStream: null,
+    rawVideo: null,
+    rawRaf: 0
+  };
+
+  function previewVisible() {
+    return !!(previewPanel && !previewPanel.hidden);
+  }
+
+  function setPreviewStats(text) {
+    if (previewStats) previewStats.textContent = text;
+  }
+
+  function stopEncodedPreview() {
+    try { preview.decoder && preview.decoder.close(); } catch (e) { }
+    preview.decoder = null;
+    preview.descKey = '';
+  }
+
+  function stopRawPreview() {
+    if (preview.rawRaf) cancelAnimationFrame(preview.rawRaf);
+    preview.rawRaf = 0;
+    if (preview.rawVideo) {
+      try { preview.rawVideo.pause(); } catch (e) { }
+      preview.rawVideo.srcObject = null;
+      preview.rawVideo = null;
+    }
+    if (preview.rawStream) {
+      try { preview.rawStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { }
+      preview.rawStream = null;
+    }
+  }
+
+  function hidePreview() {
+    if (previewPanel) previewPanel.hidden = true;
+    if (previewPanel) previewPanel.classList.remove('raw');
+    stopEncodedPreview();
+    stopRawPreview();
+    preview.mode = null;
+    preview.frames = 0;
+    preview.fps = 0;
+  }
+
+  function showPreview(mode) {
+    if (!previewPanel) return false;
+    previewPanel.hidden = false;
+    previewPanel.classList.toggle('raw', mode === 'raw');
+    if (previewTitle) previewTitle.textContent = mode === 'encoded' ? '本地预览 · 编码后画质' : '本地预览 · 仅采集（未编码）';
+    preview.mode = mode;
+    return true;
+  }
+
+  function sameBytes(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  function drawPreviewFrame(frame) {
+    if (!previewCtx || !previewCanvas) { frame.close(); return; }
+    var w = frame.displayWidth || frame.codedWidth || 16;
+    var h = frame.displayHeight || frame.codedHeight || 9;
+    if (previewCanvas.width !== w || previewCanvas.height !== h) {
+      previewCanvas.width = w;
+      previewCanvas.height = h;
+    }
+    try { previewCtx.drawImage(frame, 0, 0, w, h); } catch (e) { }
+    frame.close();
+    preview.frames++;
+    var now = Date.now();
+    if (!preview.fpsAt) preview.fpsAt = now;
+    if (now - preview.fpsAt >= 1000) {
+      preview.fps = Math.round(preview.frames * 1000 / (now - preview.fpsAt));
+      preview.frames = 0;
+      preview.fpsAt = now;
+      var p = live && live.encodeTag ? live.encodeTag : h + 'p';
+      var kbps = live && live.bitrateUsed ? live.bitrateUsed : 0;
+      setPreviewStats(w + '×' + h + ' · ' + preview.fps + ' fps · 目标 ' + kbps + ' kbps'
+        + (live && live.dropped ? ' · 丢帧 ' + live.dropped : '')
+        + (previewPanel && previewPanel.classList.contains('raw') ? '（未编码）' : ''));
+    }
+  }
+
+  function ensurePreviewDecoder(dc) {
+    var desc = dc && dc.description ? uint8(dc.description) : null;
+    var cfg = (live && live.videoConfig) || {};
+    var codec = (dc && dc.codec) || cfg.codec;
+    if (!desc || !codec) return false;
+    var key = codec + ':' + desc.length + ':' + desc[0] + ':' + desc[desc.length - 1];
+    if (preview.decoder && preview.descKey === key) return true;
+    stopEncodedPreview();
+    try {
+      preview.decoder = new VideoDecoder({
+        output: drawPreviewFrame,
+        error: function (e) {
+          console.warn('[webmc-live] preview decoder error:', e && e.message);
+          stopEncodedPreview();
+          setPreviewStats('预览解码失败（不影响推流）');
+        }
+      });
+      preview.decoder.configure({
+        codec: codec,
+        codedWidth: (dc.codedWidth) || cfg.width,
+        codedHeight: (dc.codedHeight) || cfg.height,
+        optimizeForLatency: true,
+        description: desc
+      });
+      preview.descKey = key;
+      console.info('[webmc-live] preview decoder configured', codec, desc.length);
+      return true;
+    } catch (e) {
+      console.warn('[webmc-live] preview configure failed:', e && e.message);
+      stopEncodedPreview();
+      return false;
+    }
+  }
+
+  /** 由视频编码器回调调用：把刚编出来的 chunk 喂给预览解码器。 */
+  function feedPreviewVideo(chunk, dc, data) {
+    preview.calls = (preview.calls || 0) + 1;
+    if (!previewVisible() || preview.mode !== 'encoded' || !data) return;
+    try {
+      if (!ensurePreviewDecoder(dc)) return;
+      preview.decoder.decode(new EncodedVideoChunk({
+        type: chunk.type,
+        timestamp: chunk.timestamp,
+        duration: chunk.duration || 0,
+        data: data
+      }));
+    } catch (e) { console.warn('[webmc-live] preview feed failed:', e && e.message); }
+  }
+
+  /** 未推流时的预览：直接画同源 canvas，不编码、不占服务端。 */
+  function startRawPreview() {
+    var selector = cfg.iframeSelector || '#game';
+    var el = document.querySelector(selector);
+    var doc = null;
+    try { doc = el && (el.contentDocument || (el.contentWindow && el.contentWindow.document)); } catch (e) { }
+    var canvas = doc && doc.querySelector('canvas');
+    if (!canvas || typeof canvas.captureStream !== 'function') {
+      setMessage('本地预览：找不到可采集的游戏画面（跨域或不支持 canvas 预览）', true);
+      return;
+    }
+    showPreview('raw');
+    preview.rawStream = canvas.captureStream(30);
+    var video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = preview.rawStream;
+    preview.rawVideo = video;
+    video.play().catch(function () { });
+    var draw = function () {
+      if (!previewVisible() || preview.mode !== 'raw') return;
+      // 必须从 <video> 画：WebGL canvas 没开 preserveDrawingBuffer 时 drawImage(canvas) 拿到的是黑屏
+      var vw = video.videoWidth || canvas.width;
+      var vh = video.videoHeight || canvas.height;
+      if (previewCanvas.width !== vw || previewCanvas.height !== vh) {
+        previewCanvas.width = vw;
+        previewCanvas.height = vh;
+      }
+      try { previewCtx.drawImage(video, 0, 0, previewCanvas.width, previewCanvas.height); } catch (e) { }
+      preview.frames++;
+      var now = Date.now();
+      if (!preview.fpsAt) preview.fpsAt = now;
+      if (now - preview.fpsAt >= 1000) {
+        preview.fps = Math.round(preview.frames * 1000 / (now - preview.fpsAt));
+        preview.frames = 0;
+        preview.fpsAt = now;
+        setPreviewStats(previewCanvas.width + '×' + previewCanvas.height + ' · ' + preview.fps + ' fps · 未编码（不占服务端）');
+      }
+      preview.rawRaf = requestAnimationFrame(draw);
+    };
+    preview.rawRaf = requestAnimationFrame(draw);
+  }
+
+  function togglePreview() {
+    if (previewVisible()) {
+      hidePreview();
+      return;
+    }
+    if (live && live.state) {
+      if (showPreview('encoded')) setPreviewStats('等待编码帧…');
+    } else {
+      startRawPreview();
+    }
+  }
+
+  /** 快捷键要同时挂在顶层页面和游戏 iframe 上（焦点在游戏里时父页面收不到 keydown）。 */
+  function previewHotkey(e) {
+    if (e.ctrlKey && e.shiftKey && (e.code === 'KeyL' || e.key === 'L' || e.key === 'l')) {
+      e.preventDefault();
+      e.stopPropagation();
+      togglePreview();
+    }
+  }
+
+  function attachFrameHotkeys() {
+    try {
+      var doc = frame && (frame.contentDocument || (frame.contentWindow && frame.contentWindow.document));
+      if (doc && !doc.__webmcLiveHotkeys) {
+        doc.__webmcLiveHotkeys = 1;
+        doc.addEventListener('keydown', previewHotkey, true);
+      }
+    } catch (e) { /* 跨域就只保留顶层快捷键 */ }
+  }
+
+  window.addEventListener('keydown', previewHotkey, true);
+  if (frame) {
+    frame.addEventListener('load', attachFrameHotkeys);
+    attachFrameHotkeys();
+  }
+  if (previewClose) previewClose.addEventListener('click', hidePreview);
 
   /* ------------------------------------------------------------- 采集编码 */
 
@@ -664,8 +894,10 @@
 
     /* ---- 视频编码器 ---- */
     function onVideoOutput(chunk, meta) {
-      if (meta && meta.decoderConfig && meta.decoderConfig.description) {
-        state.avcC = uint8(meta.decoderConfig.description);
+      state.videoOutputs = (state.videoOutputs || 0) + 1;
+      if (meta && meta.decoderConfig) {
+        state.decoderConfig = meta.decoderConfig;
+        if (meta.decoderConfig.description) state.avcC = uint8(meta.decoderConfig.description);
       }
       var data = new Uint8Array(chunk.byteLength);
       chunk.copyTo(data);
@@ -681,6 +913,7 @@
         state.pending.push(flvTag(9, 0, concat([new Uint8Array([0x17, 0, 0, 0, 0]), state.avcC])));
         maybeSendMetadata();
       }
+      feedPreviewVideo(chunk, state.decoderConfig, data);
       var key = chunk.type === 'key';
       state.pending.push(flvTag(9, ts, concat([new Uint8Array([key ? 0x17 : 0x27, 0x01, 0, 0, 0]), data])));
       state.pendingBytes += data.length;
@@ -688,6 +921,7 @@
     }
 
     function createVideoEncoder(config) {
+      state.decoderConfig = null;
       var enc = new VideoEncoder({
         output: onVideoOutput,
         error: function (e) { fail('视频编码失败：' + e.message); }
@@ -1019,6 +1253,7 @@
     });
     state.stream.getTracks().forEach(function (track) { try { track.stop(); } catch (e) {} });
     if (shell) shell.classList.remove('live-hidebar');
+    if (preview.mode === 'encoded') hidePreview();
     fab.hidden = true;
     button.classList.remove('live-on');
     startButton.disabled = false;
@@ -1081,6 +1316,7 @@
       live: true, state: live.state, bytes: live.bytes, dropped: live.dropped,
       pendingBytes: live.pendingBytes, encoders: live.encoders.length,
       videoSeqSent: live.videoSeqSent, audioSeqSent: live.audioSeqSent,
+      preview: { hidden: !!(previewPanel && previewPanel.hidden), mode: preview.mode, calls: preview.calls || 0, outs: live.videoOutputs || 0, frames: preview.frames, fps: preview.fps, decoder: preview.decoder ? preview.decoder.state : null, descKey: preview.descKey },
       encode: live.videoConfig ? { codec: live.videoConfig.codec, width: live.videoConfig.width, height: live.videoConfig.height, bitrate: live.videoConfig.bitrate } : null,
       metaSent: live.metaSent, avcC: !!live.avcC, noConfig: live.noConfig || 0,
       wsState: live.ws && live.ws.readyState, buffered: live.ws && live.ws.bufferedAmount
