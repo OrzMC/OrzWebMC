@@ -21,6 +21,8 @@ import kotlin.time.Duration.Companion.seconds
  */
 internal class FakeRtmpServer(
     private val publishStatusCode: String = "NetStream.Publish.Start",
+    /** 模拟 YouTube 对无效密钥的处理：收到 publish 后直接断连，不回 onStatus。 */
+    private val closeAfterPublish: Boolean = false,
 ) : Closeable {
 
     private val server = ServerSocket(0)
@@ -61,16 +63,16 @@ internal class FakeRtmpServer(
             while (running) {
                 val message = reader.readMessage()
                 when (message.type) {
-                    RtmpChunkWriter.TYPE_COMMAND_AMF0 -> onCommand(message.payload, writer)
+                    RtmpChunkWriter.TYPE_COMMAND_AMF0 -> if (!onCommand(message.payload, writer)) return
                     8, FlvTagType.VIDEO, FlvTagType.SCRIPT -> media.offer(message)
                 }
             }
         }
     }
 
-    private fun onCommand(payload: ByteArray, writer: RtmpChunkWriter) {
+    private fun onCommand(payload: ByteArray, writer: RtmpChunkWriter): Boolean {
         val reader = Amf0Reader(payload)
-        val name = reader.readValue() as? String ?: return
+        val name = reader.readValue() as? String ?: return true
         val transactionId = (reader.readValue() as? Number)?.toDouble() ?: 0.0
         when (name) {
             "connect" -> writer.sendCommand(
@@ -92,6 +94,7 @@ internal class FakeRtmpServer(
                 Amf0Writer().command("_result", transactionId, null, 1.0),
             )
             "publish" -> {
+                if (closeAfterPublish) return false
                 writer.sendUserControl(0, byteArrayOf(0, 0, 0, 1))
                 writer.sendCommand(
                     1,
@@ -104,6 +107,7 @@ internal class FakeRtmpServer(
                 )
             }
         }
+        return true
     }
 
     private fun handshake(input: InputStream, output: OutputStream) {
@@ -167,6 +171,22 @@ class RtmpClientTest {
         val target = TargetUrl.split("rtmp://127.0.0.1:1/live2/key")
         RtmpClient(target, 1.seconds).use { client ->
             assertFailsWith<Exception> { client.connectAndPublish() }
+        }
+    }
+}
+
+/** YouTube 对无效密钥的典型行为：publish 之后直接断连，需要给出可读的提示。 */
+class RtmpClientClosedConnectionTest {
+
+    @org.junit.jupiter.api.Test
+    fun explainsConnectionClosedRightAfterPublish() {
+        FakeRtmpServer(closeAfterPublish = true).use { server ->
+            server.start()
+            val target = TargetUrl.split("rtmp://127.0.0.1:${server.port}/live2/invalid-key")
+            RtmpClient(target, 5.seconds).use { client ->
+                val error = kotlin.test.assertFailsWith<RtmpException> { client.connectAndPublish() }
+                kotlin.test.assertContains(error.message.orEmpty(), "串流密钥")
+            }
         }
     }
 }

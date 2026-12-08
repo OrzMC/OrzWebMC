@@ -124,6 +124,14 @@ YouTube 补充：创建直播时选「串流」而不是「网络摄像头」；
 3. webmc 弹窗选「YouTube 直播」，粘贴密钥；
 4. 服务端使用 `rtmps://a.rtmps.youtube.com/live2/<key>`（443 端口），默认 1080p30。
 
+> **实测（2026-12-08）**：用**故意错误的密钥**直连 YouTube，服务端能完成 TLS、simple handshake、
+> `connect` 与 `createStream`（均收到 `_result`），随后在 `publish` 后被对端关闭——这是 YouTube 对无效/过期
+> 密钥的典型行为，说明协议层兼容。用户看到的文案已改为
+> 「平台在发布阶段关闭了连接，常见原因是串流密钥无效或已过期、或账号尚未开启直播」。
+>
+> 另外注意：本机若开了 `HTTP_PROXY`/`HTTPS_PROXY`（如 Clash），`curl`/`ffmpeg` 会走代理而失败，
+> 但 Java 不读这两个环境变量——对比测试时容易误判成「平台问题」。
+
 ### 5.3 其它平台
 
 在 `live/src/main/kotlin/orzmc/webmc/live/provider/ProviderCatalog.kt` 的 `builtin(...)` 里加一条

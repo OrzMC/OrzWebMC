@@ -199,7 +199,11 @@ class RtmpClient(
                         event.code.startsWith("NetStream.Publish.BadName") ->
                         throw RtmpException(friendlyPublishFailure(event.code, event.description))
                 }
-                is Event.Failed -> throw RtmpException("推流连接中断：${event.reason}")
+                is Event.Failed -> throw RtmpException(
+                    // 平台（如 YouTube）遇到无效/过期密钥时，常在 publish 后直接断开而不是回 onStatus。
+                    "平台在发布阶段关闭了连接，常见原因是串流密钥无效或已过期、或账号尚未开启直播" +
+                        if (event.reason.isNotBlank()) "（${event.reason}）" else "",
+                )
                 is Event.Failure -> throw RtmpException("平台拒绝推流：${event.reason}")
                 else -> Unit
             }
