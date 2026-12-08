@@ -299,3 +299,29 @@ ffplay -autoexit /tmp/audio-check.flv
 | 平台扩充（斗鱼/虎牙/Twitch/Kick） | **不做**（维护者决定） | 先把 B 站 / YouTube 做稳；新增平台仍只需在 `ProviderCatalog` 加一条记录 |
 | 高阶选项：WHIP/WebRTC 低延迟、组件发布到 Maven | 待做 | `publishToMavenLocal` 已可用；WHIP 需要平台支持或自建中转 |
 
+
+## 11. 局域网访问（调试用）
+
+**根目录服务本身默认就监听全部网卡**：`WEBMC_HOST` 缺省 `0.0.0.0`。
+
+```bash
+netstat -ano | grep :8300     # 期望 0.0.0.0:8300 LISTENING
+# 注意：Ktor 启动日志会打印 "Responding at http://127.0.0.1:8300"，那只是日志，实际绑的是 0.0.0.0
+```
+
+需要放行端口（Windows，管理员 PowerShell；仅对专用网络生效）：
+
+```powershell
+New-NetFirewallRule -DisplayName "OrzWebMC 8300" -Direction Inbound `
+  -Protocol TCP -LocalPort 8300 -Action Allow -Profile Private
+```
+
+然后别的机器访问 `http://<局域网IP>:8300/play?version=26.3&token=…`。
+
+两个坑：
+
+1. **Docker 部署**：`docker-compose.yml` 默认把端口绑成 `127.0.0.1:8300:8300`（只给反代），
+   局域网访问要改成 `"8300:8300"`（文件里已留注释）。
+2. **音频模式在局域网 HTTP 下不可用**：`getDisplayMedia` 需要安全上下文（`localhost` 或 HTTPS）。
+   用 `http://192.168.x.x:8300` 打开时，弹窗会提示并只允许「游戏画面」模式（无声音）。
+   要局域网里也能带声音，用 Caddy + 内网证书（或 `mkcert`）套一层 HTTPS。

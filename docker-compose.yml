@@ -1,11 +1,13 @@
 services:
   webmc:
     build: .
-    # 也可用发布镜像：image: ghcr.io/orzmc/orzmc-webmc:0.1.3
+    # 也可用发布镜像：image: ghcr.io/orzmc/orzmc-webmc:0.2.0
     image: orzmc-webmc:0.2.0
     restart: unless-stopped
     ports:
       - "127.0.0.1:8300:8300"   # 只给反代；不要直接暴露公网
+      # 局域网调试（手机/其它机器访问）改成下面这行，并放行防火墙：
+      # - "8300:8300"
     volumes:
       - ./webmc-data:/data
     environment:

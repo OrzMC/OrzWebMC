@@ -38,13 +38,13 @@
   var frame = document.querySelector(cfg.iframeSelector || '#game');
 
   var live = null; // 当前推流状态
-  var caps = null;
-  var supported = !!(window.VideoEncoder && window.VideoFrame && navigator.mediaDevices &&
-    navigator.mediaDevices.getDisplayMedia);
+  var hasEncoder = !!(window.VideoEncoder && window.VideoFrame);
+  // 标签页采集（含声音）需要安全上下文：localhost / HTTPS。局域网 HTTP 下没有 mediaDevices。
+  var canTab = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 
-  if (!supported) {
+  if (!hasEncoder) {
     button.disabled = true;
-    button.title = '当前浏览器不支持 WebCodecs 采集推流，请使用 Chrome / Edge';
+    button.title = '当前浏览器不支持 WebCodecs 编码，请使用 Chrome / Edge';
     button.classList.add('unsupported');
     return;
   }
@@ -102,6 +102,15 @@
   }
 
   function syncMode() {
+    if (!canTab) {
+      // 非安全上下文（通常是局域网 HTTP）：浏览器不给屏幕/标签页采集，只能用 canvas。
+      selectMode.value = 'canvas';
+      var tabOption = selectMode.querySelector('option[value="tab"]');
+      if (tabOption) {
+        tabOption.disabled = true;
+        tabOption.textContent = '标签页（含声音，需 HTTPS/localhost）';
+      }
+    }
     var canvasMode = selectMode.value === 'canvas';
     inputAudio.disabled = canvasMode;
     if (canvasMode) inputAudio.checked = false;
@@ -120,6 +129,9 @@
     refreshLimits();
     syncMode();
     setMessage('');
+    if (!canTab) {
+      setMessage('当前不是安全上下文（局域网 HTTP）：浏览器禁止标签页/屏幕采集，只能用「游戏画面」模式（无声音）；要声音请用 HTTPS 访问。', true);
+    }
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.setAttribute('open', '');
     inputKey.focus();
@@ -315,7 +327,7 @@
     var height = parseInt(selectHeight.value, 10) || p.maxHeight;
     var fps = parseInt(selectFps.value, 10) || 30;
     var bitrate = parseInt(selectBitrate.value, 10) || 4000;
-    var canvasMode = selectMode.value === 'canvas';
+    var canvasMode = selectMode.value === 'canvas' || !canTab;
     // canvas 直采不包含音频：要声音只能用标签页采集（浏览器侧唯一的取音频方案）。
     var wantAudio = canvasMode ? false : inputAudio.checked;
 
