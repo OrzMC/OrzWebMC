@@ -59,3 +59,20 @@
 @media (max-width:520px){.live-grid-2{grid-template-columns:1fr}}
 /* hidden 属性要压过 .live-field 的 display:flex */
 .live-dialog [hidden]{display:none !important}
+
+/* ---- 下拉框规范化：自绘箭头、右内边距足够、按内容收窄 ---- */
+.live-field select{
+  appearance:none;-webkit-appearance:none;
+  padding:0 36px 0 12px;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path d='M1 1.5L6 6.5L11 1.5' fill='none' stroke='%238b93a5' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  background-repeat:no-repeat;
+  background-position:right 12px center;
+  background-size:12px 8px;
+  text-overflow:ellipsis;
+}
+.live-field select:hover{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path d='M1 1.5L6 6.5L11 1.5' fill='none' stroke='%23c9d0dd' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>")}
+/* 第二平台这一行做成「标签 + 控件」同行，避免整行拉满只剩空白 */
+.live-inline{flex-direction:row;align-items:center;justify-content:space-between;gap:12px}
+.live-inline>span{flex:0 0 auto;white-space:nowrap}
+.live-inline select{flex:0 1 230px;min-width:150px}
+.live-dialog{width:min(440px,calc(100vw - 24px))}
