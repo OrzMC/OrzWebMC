@@ -66,6 +66,10 @@
 
 - **没有 AAC 编码器**：只推画面，页面会提示「本次直播无声音」。
 - **没有 WebCodecs H.264**：按钮置灰并提示换 Chrome/Edge。**不再有服务端转码兜底**（这是「最小服务端」的取舍）。
+
+> **实测（2026-12-08，Windows 11 + 无头 Edge）**：`avc1.42001f` / `avc1.4d401f` / `avc1.64001f`
+> 三种 H.264 与 AAC（`mp4a.40.2`）编码均可用；同源 iframe 的 WebGL2 canvas `captureStream(30)`
+> 能正常出帧。真正的 26.3 客户端、以及 macOS/Linux 上的 AAC 编码支持仍需实机确认。
 - 必须 HTTPS（`getDisplayMedia` 要求安全上下文；`http://localhost` 除外）。
 
 ---
@@ -150,6 +154,7 @@
 | 2026-12-08 | **真实媒体端到端**（webmc → RTMP → FFmpeg 8.1 收流） | 用 `ffmpeg -listen 1 -i rtmp://127.0.0.1:19350/live/key -c copy out.flv` 当真实 RTMP 服务端，推 3 秒 H.264+AAC（236 个 FLV tag，321,907 B）：会话进入 `live`，`bytesSent` 318,354，收流文件 `ffprobe` 确认为 `h264 320x180` + `aac 48000Hz`，字节数与源 FLV 一致 |
 | 待补 | 真机 B 站 / YouTube 各 10 分钟 | 需要维护者提供串流密钥，且确认 VPS 出站 1935/443 未被限制 |
 | 待补 | 2 路 1080p30 并发 CPU/RSS | 目标：CPU <5%、RSS <200 MB |
+| 2026-12-08 | **同源 iframe 的 WebGL2 canvas 直采（Phase 2 前置 spike）** | 无头 Edge + CDP：`/play` 里同源 iframe 的 canvas 可跨文档拿到；`captureStream(30)` 返回 1 条轨道（1280×720@30），2.5 秒收到 41 帧 |
 
 > 未做真机推流前，握手实现只覆盖 **simple handshake**（nginx-rtmp / YouTube 常用）。
 > 若某平台要求 FP9 digest 握手，会在 `RtmpClient.connectAndPublish()` 报握手失败，届时在
@@ -171,3 +176,15 @@ WEBMC_STREAM_TOKEN=devtoken WEBMC_STREAM_ALLOWED_HOSTS=127.0.0.1 ./gradlew run
 
 这条链路已验证到「FFmpeg 的 RTMP 实现能完整接收并解出 H.264/AAC」，即协议层正确；
 剩下的变量只有平台的鉴权与网络。
+
+---
+
+## 10. 明确不做的 / backlog
+
+| 项 | 决定 | 理由 |
+|---|---|---|
+| 服务端录像落 `/data/recordings` | **不做** | 磁盘与清理策略未定，且平台侧本来就有回放；需要录制时在浏览器侧同时 `MediaRecorder` 落本地文件，服务端零成本（backlog） |
+| 服务端转码兜底 | **不做** | 与「算力在客户端」冲突；太老的浏览器直接提示换 Chrome/Edge |
+| Phase 2：canvas 直采（免「选择标签页」弹框） | 待做 | spike 已验证同源 iframe 的 WebGL2 canvas 可 `captureStream`；还需解决音频（注入 `AudioContext` tap，`PATCH_REV` 递增）与 26.3 真机确认 |
+| Phase 3：平台扩充 | 待做 | 斗鱼 / 虎牙 / Twitch / Kick 走同一 `StreamProvider` 表；一键开播需要平台 cookie/API |
+| Phase 4：WHIP/WebRTC 低延迟、组件发布到 Maven | 待做 | `publishToMavenLocal` 已可用；WHIP 需要平台支持或自建中转 |
