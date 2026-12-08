@@ -49,3 +49,17 @@ ffprobe -hide_banner -loglevel error -show_entries stream=codec_name,width,heigh
 
 - 这只验证「协议与封装」正确；画质、帧率、CPU 占用要在真实客户端 + 真实平台上测。
 - `debug` 来自页面里的排障钩子 `window.__webmcLiveDebug()`（推流中才有值）。
+
+## 1080p 回归（level 4 编码）
+
+`fake-client.html` 是 1280×720；想验 1080p 用 `fake-client-hd.html`（1920×1080）：
+
+```bash
+mkdir -p /tmp/webmc-smoke/versions/26.3-hd
+cp scripts/live-smoke/fake-client-hd.html /tmp/webmc-smoke/versions/26.3-hd/client.html
+# 然后 --url '.../play?version=26.3-hd&token=devtoken'
+```
+
+期望 `ffprobe` 输出 `h264 1920x1080`。这条用例覆盖了一个真实 bug：
+`avc1.4d401f` 是 Main **3.1**（最高 720p），1080p 必须用 level 4.0（`avc1.4d4028`/`avc1.640028`），
+否则 `isConfigSupported` 恒为 false，页面只会报「不支持 H.264 编码」。

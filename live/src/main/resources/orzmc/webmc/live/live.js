@@ -262,25 +262,44 @@
     return stream;
   }
 
-  async function pickVideoConfig(width, height, fps, bitrateKbps) {
-    var codecs = ['avc1.42001f', 'avc1.4d401f', 'avc1.64001f', 'avc1.42E01E'];
+  /**
+   * 选 H.264 编码配置。
+   *
+   * 注意 level 必须跟分辨率匹配：`avc1.4d401f` = Main **3.1**（最高 720p），
+   * 1080p 必须用 level 4.0+（`avc1.4d4028`/`avc1.640028`），否则 isConfigSupported 恒为 false。
+   * 若目标分辨率编不了，逐级降到 720p / 480p；仍不行返回 null。
+   */
+  async function pickVideo(width, height, fps, bitrateKbps) {
     var modes = ['prefer-hardware', 'no-preference'];
-    for (var m = 0; m < modes.length; m++) {
-      for (var i = 0; i < codecs.length; i++) {
-        var config = {
-          codec: codecs[i],
-          width: width,
-          height: height,
-          bitrate: bitrateKbps * 1000,
-          framerate: fps,
-          latencyMode: 'realtime',
-          hardwareAcceleration: modes[m],
-          avc: { format: 'avc' }
-        };
-        try {
-          var support = await VideoEncoder.isConfigSupported(config);
-          if (support && support.supported) return config;
-        } catch (e) { /* 换下一个 profile / 软编 */ }
+    var sizes = [[width, height]];
+    if (height > 720) sizes.push([Math.round(width * 720 / height / 2) * 2, 720]);
+    if (height > 480) sizes.push([Math.round(width * 480 / height / 2) * 2, 480]);
+
+    for (var s = 0; s < sizes.length; s++) {
+      var w = Math.max(2, sizes[s][0]);
+      var h = Math.max(2, sizes[s][1]);
+      var codecs = h > 720
+        ? ['avc1.640028', 'avc1.4d4028', 'avc1.640029', 'avc1.4d4029', 'avc1.640032']
+        : ['avc1.42001f', 'avc1.4d401f', 'avc1.64001f', 'avc1.42001e', 'avc1.4d4028', 'avc1.640028'];
+      for (var m = 0; m < modes.length; m++) {
+        for (var i = 0; i < codecs.length; i++) {
+          var config = {
+            codec: codecs[i],
+            width: w,
+            height: h,
+            bitrate: bitrateKbps * 1000,
+            framerate: fps,
+            latencyMode: 'realtime',
+            hardwareAcceleration: modes[m],
+            avc: { format: 'avc' }
+          };
+          try {
+            var support = await VideoEncoder.isConfigSupported(config);
+            if (support && support.supported) {
+              return { config: config, width: w, height: h, downgraded: h < height };
+            }
+          } catch (e) { /* 换下一个 codec / 软编 / 分辨率 */ }
+        }
       }
     }
     return null;
@@ -330,6 +349,7 @@
     var canvasMode = selectMode.value === 'canvas' || !canTab;
     // canvas 直采不包含音频：要声音只能用标签页采集（浏览器侧唯一的取音频方案）。
     var wantAudio = canvasMode ? false : inputAudio.checked;
+    var stream = null; // 失败时要主动关掉，否则浏览器顶部会一直挂着「共享中」
 
     try {
       var created = await api('/live/api/sessions', {
@@ -345,7 +365,6 @@
       });
       inputKey.value = '';
 
-      var stream;
       if (canvasMode) {
         setMessage('正在采集游戏画面…');
         stream = await captureCanvasStream(fps);
@@ -363,6 +382,9 @@
 
       await beginPush(created, stream, fps, height, bitrate, wantAudio);
     } catch (e) {
+      if (stream) {
+        try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e2) { }
+      }
       startButton.disabled = false;
       setMessage(errorText(e), true);
       if (live) stop('启动失败');
@@ -380,8 +402,20 @@
     var outW = Math.max(2, Math.round(srcW * scale / 2) * 2);
     var outH = Math.max(2, Math.round(srcH * scale / 2) * 2);
 
-    var videoConfig = await pickVideoConfig(outW, outH, fps, bitrate);
-    if (!videoConfig) throw new Error('当前浏览器不支持 H.264 编码（WebCodecs），请使用 Chrome / Edge');
+    var videoConfig = null;
+    var encW = outW;
+    var encH = outH;
+    var picked = await pickVideo(outW, outH, fps, bitrate);
+    if (!picked) {
+      throw new Error('该浏览器无法编码 H.264（WebCodecs 全部分辨率均不支持）：请升级 Chrome/Edge；'
+        + 'Windows N 版需先安装「媒体功能包」');
+    }
+    videoConfig = picked.config;
+    encW = picked.width;
+    encH = picked.height;
+    if (picked.downgraded) {
+      setMessage('浏览器在该分辨率下不支持 H.264 编码，已自动降到 ' + encH + 'p。', false);
+    }
     var audioConfig = wantAudio && stream.getAudioTracks().length ? await pickAudioConfig() : null;
     if (wantAudio && !audioConfig) setMessage('浏览器没有 AAC 编码器，本次直播只推画面（无声音）。', true);
 
@@ -415,7 +449,7 @@
 
     ws.onopen = function () {
       setMessage('已连接服务端，等待平台确认…');
-      pump(videoConfig, audioConfig, outW, outH, fps);
+      pump(videoConfig, audioConfig, encW, encH, fps);
     };
     ws.onmessage = function (event) {
       if (typeof event.data !== 'string') return;
