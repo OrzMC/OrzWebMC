@@ -508,9 +508,9 @@
     // YouTube 会提示「高于建议值」并可能把画质压回去。
     var p = provider();
     var range = recommendedRange(p, outH, fps);
-    var target = recommendedBitrate(outH, fps, p.maxBitrateKbps);
-    // 目标是「建议值」：超过它 YouTube 会提示「高于建议值」，低于区间下限会提示「低于建议值」。
-    var bitrateUsed = Math.max(range[0], Math.min(bitrate, target));
+    // 默认给「建议值」(target)；用户手动选得更高时允许到官方区间上限(range[1])，
+    // 超过上限 YouTube 只会提示「高于建议值」，不划算，所以一律夹住。
+    var bitrateUsed = Math.max(range[0], Math.min(bitrate, range[1]));
 
     var videoConfig = null;
     var encW = outW;
