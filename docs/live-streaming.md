@@ -328,8 +328,8 @@ New-NetFirewallRule -DisplayName "OrzWebMC 8300" -Direction Inbound `
 
 两个坑：
 
-1. **Docker 部署**：`docker-compose.yml` 默认把端口绑成 `127.0.0.1:8300:8300`（只给反代），
-   局域网访问要改成 `"8300:8300"`（文件里已留注释）。
+1. **Docker 部署**：`docker-compose.yml` 默认已是 `"8300:8300"`（局域网可访问）；
+   公网机器请改回 `"127.0.0.1:8300:8300"` 只给反代。
 2. **音频模式在局域网 HTTP 下不可用**：`getDisplayMedia` 需要安全上下文（`localhost` 或 HTTPS）。
    用 `http://192.168.x.x:8300` 打开时，弹窗会提示并只允许「游戏画面」模式（无声音）。
    要局域网里也能带声音，用 Caddy + 内网证书（或 `mkcert`）套一层 HTTPS。
