@@ -32,6 +32,10 @@ data class LiveRelayConfig(
     val idleTimeout: Duration = 30.seconds,
     /** 连接平台 RTMP(S) 的超时。 */
     val connectTimeout: Duration = 8.seconds,
+    /** 宿主页面里游戏 iframe 的选择器（canvas 直采模式用）。 */
+    val iframeSelector: String = "#game",
+    /** 宿主播放壳容器的选择器（推流时隐藏工具栏用）。 */
+    val shellSelector: String = "#shell",
 ) {
     val enabled: Boolean get() = !token.isNullOrBlank()
 

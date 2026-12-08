@@ -93,6 +93,8 @@ class LiveRelay(
     fun renderScript(): String {
         if (!enabled) return ""
         val clientConfig = LiveClientConfig(
+            iframeSelector = config.iframeSelector,
+            shellSelector = config.shellSelector,
             providers = catalog.all().map {
                 LiveProviderDto(
                     id = it.id,
@@ -136,6 +138,8 @@ class LiveRelay(
 internal data class LiveClientConfig(
     val providers: List<LiveProviderDto>,
     val maxSessions: Int,
+    val iframeSelector: String = "#game",
+    val shellSelector: String = "#shell",
 )
 
 @Serializable

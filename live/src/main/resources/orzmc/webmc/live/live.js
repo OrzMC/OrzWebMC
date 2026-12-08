@@ -20,6 +20,8 @@
 
   var token = new URLSearchParams(location.search).get('token') || '';
   var selectProvider = document.getElementById('live-provider');
+  var selectMode = document.getElementById('live-mode');
+  var modeHint = document.getElementById('live-mode-hint');
   var inputKey = document.getElementById('live-key');
   var labelKey = document.getElementById('live-key-label');
   var hintKey = document.getElementById('live-key-hint');
@@ -32,8 +34,8 @@
   var message = document.getElementById('live-message');
   var startButton = document.getElementById('live-start');
   var fabText = document.getElementById('live-fab-text');
-  var shell = document.getElementById('shell');
-  var frame = document.getElementById('game');
+  var shell = document.querySelector(cfg.shellSelector || '#shell');
+  var frame = document.querySelector(cfg.iframeSelector || '#game');
 
   var live = null; // 当前推流状态
   var caps = null;
@@ -99,6 +101,15 @@
     noteProvider.textContent = p.note || '';
   }
 
+  function syncMode() {
+    var canvasMode = selectMode.value === 'canvas';
+    inputAudio.disabled = canvasMode;
+    if (canvasMode) inputAudio.checked = false;
+    modeHint.textContent = canvasMode
+      ? '直接采集同源 iframe 里的游戏 canvas：不弹选择框、不占用屏幕共享指示器，但不包含游戏声音（浏览器不允许在无授权的情况下取标签页音频）。'
+      : '会弹系统选择框：选当前标签页并勾选「分享音频」才有游戏声音。';
+  }
+
   function setMessage(text, isError) {
     message.textContent = text || '';
     message.classList.toggle('error', !!isError);
@@ -107,6 +118,7 @@
   function openDialog() {
     if (live) return;
     refreshLimits();
+    syncMode();
     setMessage('');
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.setAttribute('open', '');
@@ -146,7 +158,15 @@
     head[5] = (ts >>> 8) & 0xFF;
     head[6] = ts & 0xFF;
     head[7] = (ts >>> 24) & 0xFF;
-    return concat([head, payload]);
+    // FLV 每个 tag 后面必须跟 4 字节 PreviousTagSize（= 11 + dataSize），
+    // 否则服务端切 tag 时会错位（真机 e2e 才暴露出来）。
+    var prev = new Uint8Array(4);
+    var prevSize = 11 + payload.length;
+    prev[0] = (prevSize >>> 24) & 0xFF;
+    prev[1] = (prevSize >>> 16) & 0xFF;
+    prev[2] = (prevSize >>> 8) & 0xFF;
+    prev[3] = prevSize & 0xFF;
+    return concat([head, payload, prev]);
   }
 
   function amf0String(s) {
@@ -207,6 +227,29 @@
     return flvTag(18, 0, payload);
   }
 
+  /**
+   * 直接采集同源 iframe 里的游戏 canvas：不需要用户选标签页，也不弹系统框。
+   * 代价是没有音频（浏览器不允许无授权取标签页声音）。
+   */
+  async function captureCanvasStream(fps) {
+    var selector = cfg.iframeSelector || '#game';
+    var el = document.querySelector(selector);
+    if (!el) throw new Error('找不到游戏画面容器（' + selector + '）');
+    var doc = null;
+    try {
+      doc = el.contentDocument || (el.contentWindow && el.contentWindow.document);
+    } catch (e) {
+      throw new Error('游戏画面与页面不同源，无法直接采集；请改用「标签页」模式');
+    }
+    if (!doc) throw new Error('游戏画面尚未就绪，请等客户端加载完再试');
+    var canvas = doc.querySelector('canvas');
+    if (!canvas) throw new Error('客户端还没有开始渲染（找不到 canvas），请等进入主界面后重试');
+    if (typeof canvas.captureStream !== 'function') throw new Error('当前浏览器不支持 canvas 采集，请改用「标签页」模式');
+    var stream = canvas.captureStream(fps);
+    stream.__size = { width: canvas.width, height: canvas.height };
+    return stream;
+  }
+
   async function pickVideoConfig(width, height, fps, bitrateKbps) {
     var codecs = ['avc1.42001f', 'avc1.4d401f', 'avc1.64001f', 'avc1.42E01E'];
     var modes = ['prefer-hardware', 'no-preference'];
@@ -224,7 +267,7 @@
         };
         try {
           var support = await VideoEncoder.isConfigSupported(config);
-          if (support && support.supported) return support.config || config;
+          if (support && support.supported) return config;
         } catch (e) { /* 换下一个 profile / 软编 */ }
       }
     }
@@ -241,7 +284,7 @@
     for (var i = 0; i < candidates.length; i++) {
       try {
         var support = await AudioEncoder.isConfigSupported(candidates[i]);
-        if (support && support.supported) return support.config || candidates[i];
+        if (support && support.supported) return candidates[i];
       } catch (e) { /* 无 AAC 编码器 */ }
     }
     return null;
@@ -272,7 +315,9 @@
     var height = parseInt(selectHeight.value, 10) || p.maxHeight;
     var fps = parseInt(selectFps.value, 10) || 30;
     var bitrate = parseInt(selectBitrate.value, 10) || 4000;
-    var wantAudio = inputAudio.checked;
+    var canvasMode = selectMode.value === 'canvas';
+    // canvas 直采不包含音频：要声音只能用标签页采集（浏览器侧唯一的取音频方案）。
+    var wantAudio = canvasMode ? false : inputAudio.checked;
 
     try {
       var created = await api('/live/api/sessions', {
@@ -288,15 +333,21 @@
       });
       inputKey.value = '';
 
-      setMessage('请选择要直播的标签页（勾选「分享音频」以带上游戏声音）…');
-      var stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: fps, width: { max: 1920 }, height: { max: height } },
-        audio: wantAudio,
-        preferCurrentTab: true,
-        selfBrowserSurface: 'include',
-        surfaceSwitching: 'exclude',
-        systemAudio: 'exclude'
-      });
+      var stream;
+      if (canvasMode) {
+        setMessage('正在采集游戏画面…');
+        stream = await captureCanvasStream(fps);
+      } else {
+        setMessage('请选择要直播的标签页（勾选「分享音频」以带上游戏声音）…');
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: fps, width: { max: 1920 }, height: { max: height } },
+          audio: wantAudio,
+          preferCurrentTab: true,
+          selfBrowserSurface: 'include',
+          surfaceSwitching: 'exclude',
+          systemAudio: 'exclude'
+        });
+      }
 
       await beginPush(created, stream, fps, height, bitrate, wantAudio);
     } catch (e) {
@@ -310,8 +361,9 @@
     var track = stream.getVideoTracks()[0];
     if (!track) throw new Error('没有拿到画面轨道');
     var settings = track.getSettings ? track.getSettings() : {};
-    var srcW = settings.width || 1280;
-    var srcH = settings.height || 720;
+    var fallback = stream.__size || {};
+    var srcW = settings.width || fallback.width || 1280;
+    var srcH = settings.height || fallback.height || 720;
     var scale = Math.min(1, height / srcH, 1920 / srcW);
     var outW = Math.max(2, Math.round(srcW * scale / 2) * 2);
     var outH = Math.max(2, Math.round(srcH * scale / 2) * 2);
@@ -388,7 +440,11 @@
         }
         var data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
-        if (!state.avcC) return;
+        if (!state.avcC) {
+          state.noConfig = (state.noConfig || 0) + 1;
+          if (state.noConfig === 30) fail('编码器没有返回 AVC 配置，无法封装 FLV，请改用「标签页」模式重试');
+          return;
+        }
         var ts = videoBase > 0 ? Math.max(0, Math.round((chunk.timestamp - videoBase) / 1000)) : 0;
         if (!state.videoSeqSent) {
           state.videoSeqSent = true;
@@ -619,6 +675,7 @@
   document.getElementById('live-close').addEventListener('click', closeDialog);
   document.getElementById('live-cancel').addEventListener('click', closeDialog);
   selectProvider.addEventListener('change', refreshLimits);
+  selectMode.addEventListener('change', syncMode);
   form.addEventListener('submit', function (event) {
     event.preventDefault();
     start();
@@ -631,7 +688,20 @@
     event.returnValue = '';
   });
 
+  // 排障钩子：控制台执行 __webmcLiveDebug() 可看当前推流内部状态
+  window.__webmcLiveDebug = function () {
+    if (!live) return { live: false };
+    return {
+      live: true, state: live.state, bytes: live.bytes, dropped: live.dropped,
+      pendingBytes: live.pendingBytes, encoders: live.encoders.length,
+      videoSeqSent: live.videoSeqSent, audioSeqSent: live.audioSeqSent,
+      metaSent: live.metaSent, avcC: !!live.avcC, noConfig: live.noConfig || 0,
+      wsState: live.ws && live.ws.readyState, buffered: live.ws && live.ws.bufferedAmount
+    };
+  };
+
   fillProviders();
   refreshLimits();
+  syncMode();
   button.hidden = false;
 })();

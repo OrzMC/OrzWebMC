@@ -45,8 +45,11 @@
        算力在这里                                    这里只搬字节
 ```
 
-- 采集：`getDisplayMedia({preferCurrentTab:true, audio:true})` —— 浏览器会弹一次「选择标签页」，
-  勾选「分享音频」才有游戏声音。
+- 采集（两种模式，弹窗里选）：
+  - **标签页**（默认）：`getDisplayMedia({preferCurrentTab:true, audio:true})`，会弹一次选择框，
+    勾选「分享音频」就有声音——这是浏览器里唯一能取到游戏声音的途径；
+  - **游戏画面**：直接 `iframe.contentDocument` 拿同源 canvas 的 `captureStream(fps)`（见 `captureCanvasStream`），
+    不弹框、不占屏幕共享指示器，但**没有声音**。不需要任何注入脚本，不动客户端本体。
 - 编码：`VideoEncoder`（`avc1.*`，优先硬件）+ `AudioEncoder`（`mp4a.40.2`，即 AAC）。
 - 封装：`live.js` 里的 FLV muxer（AVC 序列头、AAC 序列头、`onMetaData`、关键帧标记）。
 - 传输：WebSocket 二进制分片，每 ~32 KB 或 120 ms 发一批；`bufferedAmount` 超 4 MB 时丢非关键帧。
@@ -55,6 +58,14 @@
 ---
 
 ## 4. 浏览器能力与降级
+
+| 采集模式 | 弹窗 | 声音 | 适用 |
+|---|---|---|---|
+| 标签页（`getDisplayMedia`） | 一次系统选择框 | ✅（勾选分享音频） | 想要游戏声音时的唯一选择 |
+| 游戏画面（canvas `captureStream`） | 无 | ❌ | 只推画面 / 不想被录屏指示器打扰 / 直播整个窗口时不希望工具条入镜 |
+
+- 两种模式都不修改客户端 HTML（不注入任何脚本）：canvas 直采只是读同源 iframe 里已有的 `<canvas>`。
+- canvas 模式要求 iframe 同源（本服务默认如此）；嵌在其它站点且跨源时会提示改用标签页模式。
 
 | 浏览器 | 状态 | 说明 |
 |---|---|---|
@@ -155,12 +166,16 @@
 | 待补 | 真机 B 站 / YouTube 各 10 分钟 | 需要维护者提供串流密钥，且确认 VPS 出站 1935/443 未被限制 |
 | 待补 | 2 路 1080p30 并发 CPU/RSS | 目标：CPU <5%、RSS <200 MB |
 | 2026-12-08 | **同源 iframe 的 WebGL2 canvas 直采（Phase 2 前置 spike）** | 无头 Edge + CDP：`/play` 里同源 iframe 的 canvas 可跨文档拿到；`captureStream(30)` 返回 1 条轨道（1280×720@30），2.5 秒收到 41 帧 |
+| 2026-12-08 | **浏览器端到端（canvas 模式，无弹框）** | `scripts/live-smoke/e2e.mjs` 驱动无头 Edge：点「直播」→ 选「游戏画面」→ 推 18 秒，`debug.state=live`、`bytes=229786`；FFmpeg 收流文件 `ffprobe` = `h264 1280x720`；期间修掉一个真机才能暴露的 FLV 封装 bug（缺 `PreviousTagSize` 导致 tag 错位） |
 
 > 未做真机推流前，握手实现只覆盖 **simple handshake**（nginx-rtmp / YouTube 常用）。
 > 若某平台要求 FP9 digest 握手，会在 `RtmpClient.connectAndPublish()` 报握手失败，届时在
 > `rtmp/RtmpHandshake.kt` 补 digest 分支（约 100 行）即可，不影响其它层。
 
 ### 本地复现端到端（不需要平台密钥）
+
+一键脚本：`scripts/live-smoke/`（假客户端 + 无头浏览器 CDP 驱动 + ffmpeg 收流），
+用法见该目录的 README。手动版本：
 
 ```bash
 # 1. 用 ffmpeg 当真实 RTMP 服务端（收流到文件）
@@ -170,8 +185,10 @@ ffmpeg -hide_banner -loglevel warning -listen 1 \
 # 2. 起 webmc（允许本地目标）
 WEBMC_STREAM_TOKEN=devtoken WEBMC_STREAM_ALLOWED_HOSTS=127.0.0.1 ./gradlew run
 
-# 3. 生成一段真实 FLV（H.264+AAC），用 WebSocket 按时间戳推进 /live/ingest/{nonce}
-#    见验收记录；最后用 ffprobe 校验 /tmp/out.flv 的 codec 与分辨率
+# 3. 无头浏览器点一次「直播」（canvas 模式）
+node scripts/live-smoke/e2e.mjs \
+  --url 'http://127.0.0.1:8300/play?version=26.3&token=devtoken' \
+  --key 'rtmp://127.0.0.1:19350/live/testkey' --mode canvas
 ```
 
 这条链路已验证到「FFmpeg 的 RTMP 实现能完整接收并解出 H.264/AAC」，即协议层正确；
@@ -185,6 +202,6 @@ WEBMC_STREAM_TOKEN=devtoken WEBMC_STREAM_ALLOWED_HOSTS=127.0.0.1 ./gradlew run
 |---|---|---|
 | 服务端录像落 `/data/recordings` | **不做** | 磁盘与清理策略未定，且平台侧本来就有回放；需要录制时在浏览器侧同时 `MediaRecorder` 落本地文件，服务端零成本（backlog） |
 | 服务端转码兜底 | **不做** | 与「算力在客户端」冲突；太老的浏览器直接提示换 Chrome/Edge |
-| Phase 2：canvas 直采（免「选择标签页」弹框） | 待做 | spike 已验证同源 iframe 的 WebGL2 canvas 可 `captureStream`；还需解决音频（注入 `AudioContext` tap，`PATCH_REV` 递增）与 26.3 真机确认 |
-| Phase 3：平台扩充 | 待做 | 斗鱼 / 虎牙 / Twitch / Kick 走同一 `StreamProvider` 表；一键开播需要平台 cookie/API |
-| Phase 4：WHIP/WebRTC 低延迟、组件发布到 Maven | 待做 | `publishToMavenLocal` 已可用；WHIP 需要平台支持或自建中转 |
+| Phase 2：canvas 直采（免「选择标签页」弹框） | **已完成** | `captureCanvasStream()` + 弹窗新增「采集方式」；无弹框、无声音；音频仍需标签页模式（浏览器唯一途径，不注入客户端脚本） |
+| 平台扩充（斗鱼/虎牙/Twitch/Kick） | **不做**（维护者决定） | 先把 B 站 / YouTube 做稳；新增平台仍只需在 `ProviderCatalog` 加一条记录 |
+| 高阶选项：WHIP/WebRTC 低延迟、组件发布到 Maven | 待做 | `publishToMavenLocal` 已可用；WHIP 需要平台支持或自建中转 |

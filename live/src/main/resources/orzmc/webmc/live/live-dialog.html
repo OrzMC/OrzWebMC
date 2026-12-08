@@ -6,6 +6,14 @@
     </header>
     <div class="live-body">
       <label class="live-field">
+        <span>采集方式</span>
+        <select id="live-mode">
+          <option value="tab">标签页（含游戏声音，会弹选择框）</option>
+          <option value="canvas">游戏画面（无弹框 · 无声音）</option>
+        </select>
+        <small id="live-mode-hint"></small>
+      </label>
+      <label class="live-field">
         <span>平台</span>
         <select id="live-provider"></select>
         <small id="live-provider-note"></small>

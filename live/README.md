@@ -53,3 +53,15 @@ val sessions2 = SessionManager(cfg, ProviderCatalog.default(cfg)) { target -> My
 - 队列满 = 判定上行不足并**终止会话**（不丢片，丢片会破坏 FLV 簇）；`idleTimeout` 收尾无数据会话。
 - 密钥只驻内存，日志/错误统一走 `TargetUrl.redact()`。
 - 前端只走 `getDisplayMedia` + WebCodecs；没有服务端转码兜底（见 `docs/live-streaming.md` §2）。
+
+## 与宿主的约定
+
+- 配置里 `iframeSelector` / `shellSelector` 指定「游戏 iframe」与「播放壳容器」，默认 `#game` / `#shell`。
+  canvas 直采模式靠前者拿同源 canvas；后者用于「推流时隐藏工具栏」。
+- 前端资源是内联注入的 `<style>/<script>`，宿主只需要在播放壳里放好按钮/弹窗的插入位置。
+- `window.__webmcLiveDebug()` 是排障钩子（推流中返回状态、字节数、编码器/序列头状态）。
+
+## 冒烟脚本
+
+`scripts/live-smoke/`（假客户端 + 无头浏览器 CDP + ffmpeg 收流）能复现「点直播 → 出流」全链路，
+见该目录 README；CI 不跑它（需要浏览器与 ffmpeg）。

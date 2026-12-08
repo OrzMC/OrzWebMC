@@ -93,7 +93,11 @@ WEBMC_STREAM_TOKEN=change-me docker compose up -d
 
 1. B 站：直播中心 → 开播设置，复制「串流密钥」（以 `?streamname=` 开头）；
 2. YouTube：Studio → 直播 → 直播设置，复制「串流密钥」；
-3. `/play` → 「直播」→ 选平台 → 粘密钥 → 开始 → 在系统弹框里选当前标签页并勾选「分享音频」。
+3. `/play` → 「直播」→ 选平台 → 粘密钥 → 开始 → 选一种采集方式：
+   - **标签页**（会弹选择框，选当前标签页并勾选「分享音频」才有游戏声音）；
+   - **游戏画面**（无弹框，直接采同源 canvas，没有声音）。
+
+两种方式都不会修改客户端 HTML，也不会往游戏里注入脚本。
 
 详见 [`docs/live-streaming.md`](docs/live-streaming.md)（含能力矩阵、错误码、平台配置）。
 
