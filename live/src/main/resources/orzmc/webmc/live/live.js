@@ -32,6 +32,7 @@
   var inputAudio = document.getElementById('live-audio');
   var inputHidebar = document.getElementById('live-hidebar');
   var message = document.getElementById('live-message');
+  var bitrateHint = document.getElementById('live-bitrate-hint');
   var startButton = document.getElementById('live-start');
   var fabText = document.getElementById('live-fab-text');
   var shell = document.querySelector(cfg.shellSelector || '#shell');
@@ -82,20 +83,53 @@
     });
   }
 
-  /** 平台建议码率（YouTube：720p30 ≈ 2500，1080p30/60 ≈ 4500–9000 kbps；B 站 1080p 建议 4000–6000）。 */
-  function recommendedBitrate(height, max) {
-    var rec = height >= 1080 ? 6000 : (height >= 720 ? 2500 : 1500);
+  /**
+   * 平台「建议目标码率」（Studio 会按这个值判断高/低）：
+   * YouTube 实测：1080p30 ≈ 6800（我们取 6000 留余量）、720p30 ≈ 2500、480p ≈ 1500。
+   */
+  function recommendedBitrate(height, fps, max) {
+    var rec;
+    if (height >= 1080) rec = fps >= 60 ? 8000 : 6000;
+    else if (height >= 720) rec = fps >= 60 ? 4000 : 2500;
+    else rec = 1500;
     return Math.min(rec, max);
+  }
+
+  /** 平台官方建议区间（kbps）：YouTube Live 编码器设置表；B 站 1080p 建议 4000–6000。 */
+  var BITRATE_RANGES = {
+    youtube: {
+      480: { 30: [500, 2000] },
+      720: { 30: [1500, 4000], 60: [2250, 6000] },
+      1080: { 30: [3000, 6000], 60: [4500, 9000] }
+    },
+    bilibili: {
+      480: { 30: [500, 2000] },
+      720: { 30: [1500, 4000], 60: [2250, 6000] },
+      1080: { 30: [4000, 6000], 60: [4500, 8000] }
+    }
+  };
+
+  function recommendedRange(p, height, fps) {
+    var table = BITRATE_RANGES[p.id] || BITRATE_RANGES.youtube;
+    var byHeight = table[height] || table[1080] || { 30: [1500, 6000] };
+    var range = byHeight[fps] || byHeight[30];
+    return [range[0], Math.min(range[1], p.maxBitrateKbps)];
   }
 
   function applyRecommendedBitrate() {
     var p = provider();
     var height = parseInt(selectHeight.value, 10) || p.maxHeight;
-    var rec = recommendedBitrate(height, p.maxBitrateKbps);
+    var fps = parseInt(selectFps.value, 10) || 30;
+    var range = recommendedRange(p, height, fps);
+    var rec = recommendedBitrate(height, fps, p.maxBitrateKbps);
     var options = Array.prototype.map.call(selectBitrate.options, function (o) { return parseInt(o.value, 10); });
     var pick = options.filter(function (v) { return v >= rec; }).sort(function (a, b) { return a - b; })[0];
     if (!pick) pick = options[options.length - 1];
     if (pick) selectBitrate.value = String(pick);
+    if (bitrateHint) {
+      bitrateHint.textContent = '建议 ' + range[0] + '–' + range[1] + ' kbps'
+        + (height >= 1080 ? '；游戏画面要真的到 1080p，否则推的是放大后的画面' : '');
+    }
   }
 
   function refreshLimits() {
@@ -470,10 +504,18 @@
     var outW = Math.max(2, Math.round(srcW * scale / 2) * 2);
     var outH = Math.max(2, Math.round(srcH * scale / 2) * 2);
 
+    // 码率必须按【实际编码分辨率】来定：游戏画面只有 720p 时还发 6000 kbps，
+    // YouTube 会提示「高于建议值」并可能把画质压回去。
+    var p = provider();
+    var range = recommendedRange(p, outH, fps);
+    var target = recommendedBitrate(outH, fps, p.maxBitrateKbps);
+    // 目标是「建议值」：超过它 YouTube 会提示「高于建议值」，低于区间下限会提示「低于建议值」。
+    var bitrateUsed = Math.max(range[0], Math.min(bitrate, target));
+
     var videoConfig = null;
     var encW = outW;
     var encH = outH;
-    var picked = await pickVideo(outW, outH, fps, bitrate);
+    var picked = await pickVideo(outW, outH, fps, bitrateUsed);
     if (!picked) {
       throw new Error('该浏览器无法编码 H.264（WebCodecs 全部分辨率均不支持）：请升级 Chrome/Edge；'
         + 'Windows N 版需先安装「媒体功能包」');
@@ -481,8 +523,14 @@
     videoConfig = picked.config;
     encW = picked.width;
     encH = picked.height;
+
     if (picked.downgraded) {
-      setMessage('浏览器在该分辨率下不支持 H.264 编码，已自动降到 ' + encH + 'p。', false);
+      setMessage('浏览器在该分辨率下不支持 H.264 编码，已自动降到 ' + encH + 'p / ' + bitrateUsed + ' kbps。', false);
+    } else if (encH < height) {
+      setMessage('游戏画面只有 ' + encW + '×' + encH + '，实际按 ' + encH + 'p / ' + bitrateUsed
+        + ' kbps 推流（已按平台建议区间收敛）；想要真 ' + height + 'p 请把游戏全屏（工具栏「全屏」）让 canvas 变大。', false);
+    } else if (bitrateUsed !== bitrate) {
+      setMessage('已把码率调整到平台建议区间：' + bitrate + ' → ' + bitrateUsed + ' kbps（' + encH + 'p）。', false);
     }
     var audioTrack = stream.getAudioTracks()[0] || null;
     var audioConfig = wantAudio && audioTrack ? await pickAudioConfig(audioTrack) : null;
@@ -501,6 +549,8 @@
       ctx: null,
       videoConfig: videoConfig,
       audioConfig: audioConfig,
+      encodeTag: encH + 'p',
+      bitrateUsed: bitrateUsed,
       startedAt: Date.now(),
       bytes: 0,
       dropped: 0,
@@ -730,7 +780,7 @@
     if (!live || stats.id !== live.id) return;
     if (stats.state === 'live') {
       live.state = 'live';
-      fabText.textContent = formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps';
+      fabText.textContent = (live.encodeTag ? live.encodeTag + ' · ' : '') + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps';
       setMessage('推流中：' + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps');
     } else if (stats.state === 'failed') {
       fail(stats.error || '推流失败');
@@ -818,6 +868,7 @@
   document.getElementById('live-cancel').addEventListener('click', closeDialog);
   selectProvider.addEventListener('change', refreshLimits);
   selectHeight.addEventListener('change', applyRecommendedBitrate);
+  selectFps.addEventListener('change', applyRecommendedBitrate);
   selectMode.addEventListener('change', syncMode);
   form.addEventListener('submit', function (event) {
     event.preventDefault();
@@ -838,6 +889,7 @@
       live: true, state: live.state, bytes: live.bytes, dropped: live.dropped,
       pendingBytes: live.pendingBytes, encoders: live.encoders.length,
       videoSeqSent: live.videoSeqSent, audioSeqSent: live.audioSeqSent,
+      encode: live.videoConfig ? { codec: live.videoConfig.codec, width: live.videoConfig.width, height: live.videoConfig.height, bitrate: live.videoConfig.bitrate } : null,
       metaSent: live.metaSent, avcC: !!live.avcC, noConfig: live.noConfig || 0,
       wsState: live.ws && live.ws.readyState, buffered: live.ws && live.ws.bufferedAmount
     };
