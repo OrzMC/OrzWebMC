@@ -82,6 +82,22 @@
     });
   }
 
+  /** 平台建议码率（YouTube：720p30 ≈ 2500，1080p30/60 ≈ 4500–9000 kbps；B 站 1080p 建议 4000–6000）。 */
+  function recommendedBitrate(height, max) {
+    var rec = height >= 1080 ? 6000 : (height >= 720 ? 2500 : 1500);
+    return Math.min(rec, max);
+  }
+
+  function applyRecommendedBitrate() {
+    var p = provider();
+    var height = parseInt(selectHeight.value, 10) || p.maxHeight;
+    var rec = recommendedBitrate(height, p.maxBitrateKbps);
+    var options = Array.prototype.map.call(selectBitrate.options, function (o) { return parseInt(o.value, 10); });
+    var pick = options.filter(function (v) { return v >= rec; }).sort(function (a, b) { return a - b; })[0];
+    if (!pick) pick = options[options.length - 1];
+    if (pick) selectBitrate.value = String(pick);
+  }
+
   function refreshLimits() {
     var p = provider();
     var heights = [p.maxHeight];
@@ -95,9 +111,10 @@
     numOptions(selectFps, fpsList, ' fps');
 
     var max = p.maxBitrateKbps;
-    var bitrates = [2500, 4000, 6000].filter(function (v) { return v <= max; });
+    var bitrates = [1500, 2500, 4000, 6000, 8000].filter(function (v) { return v <= max; });
     if (!bitrates.length || bitrates[bitrates.length - 1] < max) bitrates.push(max);
     numOptions(selectBitrate, bitrates, ' kbps');
+    applyRecommendedBitrate();
 
     labelKey.textContent = p.keyLabel;
     inputKey.placeholder = p.keyHint || '';
@@ -768,6 +785,7 @@
   document.getElementById('live-close').addEventListener('click', closeDialog);
   document.getElementById('live-cancel').addEventListener('click', closeDialog);
   selectProvider.addEventListener('change', refreshLimits);
+  selectHeight.addEventListener('change', applyRecommendedBitrate);
   selectMode.addEventListener('change', syncMode);
   form.addEventListener('submit', function (event) {
     event.preventDefault();
