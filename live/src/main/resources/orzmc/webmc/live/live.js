@@ -422,83 +422,141 @@
       var handle = document.createElement('div');
       handle.className = 'live-rz live-rz-' + dir;
       handle.setAttribute('aria-hidden', 'true');
-      handle.addEventListener('pointerdown', function (e) { startPreviewResize(e, dir); });
+      handle.addEventListener('pointerdown', function (e) { beginPreviewDrag(e, 'resize', dir); });
       previewPanel.appendChild(handle);
     });
   }
 
-  /** 拖动边框：只改被拖动的那条边，对面边固定。 */
-  function startPreviewResize(e, dir) {
+  /* ---- 预览窗口的指针手势：移动 / 缩放 / 点画面冻结 ----
+   * 跟手的关键：
+   * 1. setPointerCapture —— 指针被捕获后，即使划过游戏 iframe（另一个文档），
+   *    事件仍然回到被捕获元素；否则鼠标一动快就"断了"（之前的 window.pointermove 会丢）。
+   * 2. 移动只改 transform: translate3d（合成层，不触发布局），松手才提交 left/top。
+   * 3. 缩放每个动画帧只写一次样式，并在拖动期间关掉 backdrop-filter，省掉大面积重绘。
+   */
+  var previewDrag = null;
+
+  function beginPreviewDrag(e, mode, dir) {
     if (!previewPanel || previewMaxed() || (e.button !== undefined && e.button !== 0)) return;
+    if (mode !== 'stage' && e.target && e.target.closest && e.target.closest('button')) return;
     e.preventDefault();
-    e.stopPropagation();
     var rect = previewPanel.getBoundingClientRect();
-    var base = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-    var x0 = e.clientX, y0 = e.clientY;
-    previewPanel.classList.add('resizing');
-
-    function onMove(ev) {
-      var dx = ev.clientX - x0, dy = ev.clientY - y0;
-      var g = { left: base.left, top: base.top, width: base.width, height: base.height };
-      if (dir.indexOf('e') >= 0) g.width = base.width + dx;
-      if (dir.indexOf('s') >= 0) g.height = base.height + dy;
-      if (dir.indexOf('w') >= 0) { g.width = base.width - dx; g.left = base.left + dx; }
-      if (dir.indexOf('n') >= 0) { g.height = base.height - dy; g.top = base.top + dy; }
-      // 到最小尺寸时把左/上边钉住，避免窗口自己往前跑
-      if (g.width < PREVIEW_MIN_W) {
-        if (dir.indexOf('w') >= 0) g.left = base.left + base.width - PREVIEW_MIN_W;
-        g.width = PREVIEW_MIN_W;
-      }
-      if (g.height < PREVIEW_MIN_H) {
-        if (dir.indexOf('n') >= 0) g.top = base.top + base.height - PREVIEW_MIN_H;
-        g.height = PREVIEW_MIN_H;
-      }
-      applyPreviewGeo(g);
-    }
-
-    function onUp() {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      previewPanel.classList.remove('resizing');
-      savePreviewGeo();
-    }
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    var head = previewPanel.querySelector('.live-preview-head');
+    previewDrag = {
+      mode: mode,
+      dir: dir || '',
+      el: e.currentTarget,
+      pointerId: e.pointerId,
+      x0: e.clientX,
+      y0: e.clientY,
+      moved: false,
+      raf: 0,
+      geo: null,
+      base: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+      // 标题栏 + 状态栏 + 边框：缩放时用它把面板尺寸换算成画面区尺寸（免得每帧读布局）
+      chrome: ((head && head.offsetHeight) || 30) + ((previewStats && previewStats.offsetHeight) || 24) + 2
+    };
+    var el = previewDrag.el;
+    el.addEventListener('pointermove', previewDragMove);
+    el.addEventListener('pointerup', previewDragEnd);
+    el.addEventListener('pointercancel', previewDragEnd);
+    el.addEventListener('lostpointercapture', previewDragEnd);
+    try { el.setPointerCapture(e.pointerId); } catch (err) { }
   }
 
-  /** 拖动标题栏移动窗口（标题栏上的按钮不触发移动）。 */
-  function startPreviewMove(e) {
-    if (!previewPanel || previewMaxed() || (e.button !== undefined && e.button !== 0)) return;
-    if (e.target && e.target.closest && e.target.closest('button')) return;
-    e.preventDefault();
-    var rect = previewPanel.getBoundingClientRect();
-    var base = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-    var x0 = e.clientX, y0 = e.clientY;
-    previewPanel.classList.add('moving');
-
-    function onMove(ev) {
-      applyPreviewGeo({
-        left: base.left + (ev.clientX - x0),
-        top: base.top + (ev.clientY - y0),
-        width: base.width,
-        height: base.height
-      });
+  function previewDragMove(e) {
+    var d = previewDrag;
+    if (!d || (e.pointerId !== undefined && e.pointerId !== d.pointerId)) return;
+    var dx = e.clientX - d.x0;
+    var dy = e.clientY - d.y0;
+    if (!d.moved) {
+      if (Math.abs(dx) < 3 && Math.abs(dy) < 3) return;   // 3px 内当作点击
+      d.moved = true;
+      previewPanel.classList.add(d.mode === 'resize' ? 'resizing' : 'moving');
     }
-
-    function onUp() {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      previewPanel.classList.remove('moving');
-      savePreviewGeo();
+    if (d.mode === 'resize') {
+      // pointermove 本身已按帧合并（Chrome 每帧只派发一次），这里直接落样式即可，
+      // 再套一层 rAF 反而在掉帧时显得"不跟手"
+      d.geo = previewResizeGeo(d, dx, dy);
+      flushPreviewDrag();
+      return;
     }
+    // 移动：只改 transform，拖动期间一次布局都不做
+    previewPanel.style.transform = 'translate3d(' + dx + 'px,' + dy + 'px,0)';
+    d.geo = {
+      left: d.base.left + dx,
+      top: d.base.top + dy,
+      width: d.base.width,
+      height: d.base.height
+    };
+  }
 
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+  function previewResizeGeo(d, dx, dy) {
+    var b = d.base, dir = d.dir;
+    var g = { left: b.left, top: b.top, width: b.width, height: b.height };
+    if (dir.indexOf('e') >= 0) g.width = b.width + dx;
+    if (dir.indexOf('s') >= 0) g.height = b.height + dy;
+    if (dir.indexOf('w') >= 0) { g.width = b.width - dx; g.left = b.left + dx; }
+    if (dir.indexOf('n') >= 0) { g.height = b.height - dy; g.top = b.top + dy; }
+    if (g.width < PREVIEW_MIN_W) {
+      if (dir.indexOf('w') >= 0) g.left = b.left + b.width - PREVIEW_MIN_W;
+      g.width = PREVIEW_MIN_W;
+    }
+    if (g.height < PREVIEW_MIN_H) {
+      if (dir.indexOf('n') >= 0) g.top = b.top + b.height - PREVIEW_MIN_H;
+      g.height = PREVIEW_MIN_H;
+    }
+    return {
+      left: Math.round(g.left),
+      top: Math.round(g.top),
+      width: Math.round(g.width),
+      height: Math.round(g.height)
+    };
+  }
+
+  function flushPreviewDrag() {
+    var d = previewDrag;
+    if (!d) return;
+    var g = d.geo;
+    if (!g) return;
+    previewPanel.style.left = g.left + 'px';
+    previewPanel.style.top = g.top + 'px';
+    previewPanel.style.width = g.width + 'px';
+    previewPanel.style.height = g.height + 'px';
+    previewPanel.style.right = 'auto';
+    previewPanel.style.bottom = 'auto';
+    fitPreviewCanvas(g.width - 2, g.height - d.chrome);
+  }
+
+  function previewDragEnd(e) {
+    var d = previewDrag;
+    if (!d || (e && e.pointerId !== undefined && e.pointerId !== d.pointerId)) return;
+    previewDrag = null;
+    if (d.raf) { cancelAnimationFrame(d.raf); d.raf = 0; }
+    var el = d.el;
+    el.removeEventListener('pointermove', previewDragMove);
+    el.removeEventListener('pointerup', previewDragEnd);
+    el.removeEventListener('pointercancel', previewDragEnd);
+    el.removeEventListener('lostpointercapture', previewDragEnd);
+    try { el.releasePointerCapture(d.pointerId); } catch (err) { }
+    previewPanel.classList.remove('moving', 'resizing');
+
+    if (d.mode === 'stage' && !d.moved) {   // 点画面 = 冻结/继续
+      togglePreviewFreeze();
+      return;
+    }
+    var g = d.geo || d.base;
+    applyPreviewGeo(g);
+    if (d.mode !== 'resize') previewPanel.style.transform = '';
+    savePreviewGeo();
+  }
+
+  function togglePreviewFreeze() {
+    preview.frozen = !preview.frozen;
+    if (previewCanvas) {
+      previewCanvas.title = preview.frozen ? '已冻结，点击继续' : '点击冻结当前画面（再点继续）';
+    }
+    markFrozen();
   }
 
   /** 全屏/放大时清掉内联几何，否则会压住 :fullscreen / .max 的尺寸规则。 */
@@ -561,7 +619,9 @@
   function hidePreview() {
     if (previewFullscreen() && document.exitFullscreen) document.exitFullscreen().catch(function () { });
     preview.frozen = false;
+    previewDrag = null;
     if (previewPanel) {
+      previewPanel.style.transform = '';
       previewPanel.hidden = true;
       previewPanel.classList.remove('max');
     }
@@ -760,23 +820,32 @@
   }
   if (previewClose) previewClose.addEventListener('click', hidePreview);
   if (previewFull) previewFull.addEventListener('click', togglePreviewFull);
-  if (previewCanvas) {
-    previewCanvas.title = '点击冻结当前画面（再点继续）';
-    previewCanvas.addEventListener('click', function () {
-      preview.frozen = !preview.frozen;
-      previewCanvas.title = preview.frozen ? '已冻结，点击继续' : '点击冻结当前画面（再点继续）';
-      markFrozen();
-    });
-  }
+  if (previewCanvas) previewCanvas.title = '点击冻结当前画面（再点继续）；拖动画面可移动窗口';
   var previewHead = previewPanel && previewPanel.querySelector('.live-preview-head');
-  if (previewHead) previewHead.addEventListener('pointerdown', startPreviewMove);
+  var previewStage = previewPanel && previewPanel.querySelector('.live-preview-stage');
+  if (previewHead) previewHead.addEventListener('pointerdown', function (e) { beginPreviewDrag(e, 'move'); });
+  // 画面区也能拖（多数人第一反应是拖着画面走）；没拖动就是点击 → 冻结
+  if (previewStage) previewStage.addEventListener('pointerdown', function (e) { beginPreviewDrag(e, 'stage'); });
+  var previewStatsBar = previewPanel && previewPanel.querySelector('.live-preview-stats');
+  if (previewStatsBar) previewStatsBar.addEventListener('pointerdown', function (e) { beginPreviewDrag(e, 'move'); });
   if (previewPanel) {
-    previewPanel.title = '拖动标题栏移动；拖动四边/四角改大小；双击标题栏回到默认位置';
+    previewPanel.title = '拖动标题栏或画面移动；拖动四边/四角缩放；双击标题栏回到默认位置';
     previewHead && previewHead.addEventListener('dblclick', function () {
       applyPreviewGeo(defaultPreviewGeo());
       savePreviewGeo();
     });
   }
+  // 失焦兜底：极端情况下（窗口切换/指针被系统收走）保证手势复位
+  window.addEventListener('blur', function () {
+    if (!previewDrag) return;
+    var d = previewDrag;
+    previewDrag = null;
+    previewPanel.classList.remove('moving', 'resizing');
+    if (d.mode !== 'resize') previewPanel.style.transform = '';
+    var g = d.geo || d.base;
+    applyPreviewGeo(g);
+    savePreviewGeo();
+  });
   document.addEventListener('fullscreenchange', function () {
     if (previewFull) previewFull.textContent = previewMaxed() ? '⤡' : '⤢';
     if (!previewMaxed()) applyPreviewGeo(preview.geo || defaultPreviewGeo());

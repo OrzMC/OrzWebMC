@@ -514,6 +514,7 @@ node scripts/live-smoke/e2e.mjs --url … --key … --mode canvas --preview
 |---|---|
 | 拖标题栏 | 移动窗口（位置会记住） |
 | 拖任意一边 / 角 | 缩放窗口（最小 280×170，跨到最小尺寸时对面边钉住不动） |
+| 拖画面 / 状态栏 | 同样能移动窗口（不用非得抓标题栏） |
 | 双击标题栏 | 回到默认位置（右下角、默认大小） |
 | 点标题栏 `⤢` | 铺满屏幕，画面等比放到最大（1080p 素材在 1080p 屏幕上即 1:1） |
 | 点画面 | 冻结当前帧（`已冻结`），逐帧看块效应/糊边 |
@@ -526,10 +527,15 @@ node scripts/live-smoke/e2e.mjs --url … --key … --mode canvas --preview
 
 | 部分 | 做法 |
 |---|---|
-| 移动 | 标题栏 `pointerdown` → 监听 `window.pointermove`，按位移改 `left/top`；标题栏上的按钮不触发 |
-| 缩放 | 8 个绝对定位的 `.live-rz-{n,s,e,w,ne,nw,se,sw}` 手柄（贴面板内侧 6–14px，外层 `overflow:hidden` 不能放外面），拖动只改对应边 |
-| 画面 | `.live-preview-stage` 用 flex 撑满剩余空间，canvas 由 `layoutPreview()` 按 `min(宽比, 高比)` 居中摆放（多余空间留黑边），比例永不拉伸 |
+| 手势入口 | 标题栏 / 状态栏 → 移动；画面区 → 移动 + 点击冻结；8 个边框手柄 → 缩放 |
+| **指针捕获** | `setPointerCapture()`：指针划过游戏 iframe（另一个文档）时事件仍回到捕获元素。**这是"拖快了就失效"的根因** —— 之前监听 `window.pointermove`，指针一进 iframe 事件就断了 |
+| 移动 | 拖动期间**只改 `transform: translate3d()`**（合成层，一次布局都不做），松手才把位移提交成 `left/top` |
+| 缩放 | 每个 `pointermove` 直接写样式（pointermove 本身已按帧合并，不再套 rAF，否则掉帧时更不跟手）；面板尺寸减掉缓存的「标题栏+状态栏」高度直接算出画面区尺寸，不读布局 |
+| 拖动期性能 | 加 `.moving/.resizing` 关掉 `backdrop-filter`（大面积模糊重绘是掉帧主因），底色换成纯色 |
+| 点击 vs 拖动 | 位移 < 3px 视为点击（画面区 → 冻结/继续），否则视为拖动 |
+| 画面 | `.live-preview-stage` 用 flex 撑满剩余空间，canvas 由 `fitPreviewCanvas()` 按 `min(宽比, 高比)` 居中摆放（多余空间留黑边），比例永不拉伸 |
 | 全屏 | 优先 Fullscreen API，失败退化成 `.max`（铺满窗口）；进入前先清掉内联几何，退出后按存的 geo 还原 |
+| 兜底 | `lostpointercapture` / `pointercancel` / `window.blur` 都会结束手势并复位（避免 transform 残留） |
 
 ---
 

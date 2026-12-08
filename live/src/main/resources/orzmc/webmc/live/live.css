@@ -110,3 +110,11 @@
 .live-preview:fullscreen{left:0;top:0;width:100vw;height:100vh;border:0;border-radius:0}
 .live-preview:fullscreen .live-rz,.live-preview.max .live-rz{display:none}
 .live-preview:fullscreen .live-preview-head,.live-preview.max .live-preview-head{cursor:default}
+
+/* ---- 拖动/缩放期间：关掉 backdrop-filter 大面积重绘，只保留纯色底 ---- */
+.live-preview.moving,.live-preview.resizing{backdrop-filter:none;background:#0e1118}
+.live-preview-stage{cursor:grab;touch-action:none}
+.live-preview-stage canvas{cursor:inherit}
+.live-preview.moving .live-preview-stage{cursor:grabbing}
+.live-preview-head{touch-action:none}
+.live-preview-stats{cursor:move;user-select:none;touch-action:none}
