@@ -20,6 +20,8 @@ data class LiveRelayConfig(
     val defaultProvider: String = "youtube",
     /** 同时进行的推流会话上限。 */
     val maxSessions: Int = 2,
+    /** 单个会话最多推到几个平台（服务端扇出）。 */
+    val maxTargetsPerSession: Int = 2,
     /** 单个来源 IP 的推流会话上限。 */
     val maxSessionsPerIp: Int = 1,
     /** 全局分辨率/帧率/码率上限（与平台自身上限取小）。 */

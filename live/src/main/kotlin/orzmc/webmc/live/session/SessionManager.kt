@@ -13,10 +13,15 @@ import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
+/** 单个推流目标（平台 + 该平台的串流密钥）。 */
+data class StreamTarget(val provider: String, val key: String)
+
 /** 创建会话的请求（由路由层从 JSON 反序列化而来）。 */
 data class CreateSessionRequest(
-    val provider: String,
-    val key: String,
+    val provider: String = "",
+    val key: String = "",
+    /** 多目标（服务端扇出）；为空时回落到 provider/key 单目标。 */
+    val targets: List<StreamTarget> = emptyList(),
     val height: Int? = null,
     val fps: Int? = null,
     val bitrateKbps: Int? = null,
@@ -37,8 +42,14 @@ sealed interface CreateSessionResult {
 class SessionManager(
     private val config: LiveRelayConfig,
     private val catalog: ProviderCatalog = ProviderCatalog.default(config),
-    private val clientFactory: (TargetUrl.RtmpTarget) -> StreamSink = { RtmpClient(it, config.connectTimeout) },
+    private val sinkFactory: ((List<TargetUrl.RtmpTarget>) -> StreamSink)? = null,
 ) : Closeable {
+
+    private data class ResolvedTarget(
+        val provider: StreamProvider,
+        val target: TargetUrl.RtmpTarget,
+        val url: String,
+    )
 
     private val log = LoggerFactory.getLogger(SessionManager::class.java)
     private val random = SecureRandom()
@@ -52,21 +63,38 @@ class SessionManager(
 
     fun create(request: CreateSessionRequest, clientIp: String): CreateSessionResult {
         if (!config.enabled) return CreateSessionResult.Rejected(404, "直播功能未启用")
-        val provider = catalog.byId(request.provider.trim())
-            ?: return CreateSessionResult.Rejected(400, "未知直播平台：${request.provider}")
 
-        val key = request.key.trim()
-        if (key.isEmpty()) return CreateSessionResult.Rejected(400, "${provider.keyLabel}不能为空")
-        if (key.length > MAX_KEY_LENGTH) return CreateSessionResult.Rejected(400, "${provider.keyLabel}过长")
+        val requested = if (request.targets.isNotEmpty()) {
+            request.targets
+        } else {
+            listOf(StreamTarget(request.provider, request.key))
+        }
+        if (requested.size > config.maxTargetsPerSession) {
+            return CreateSessionResult.Rejected(400, "最多同时推到 ${config.maxTargetsPerSession} 个平台")
+        }
 
-        val url = provider.ingestUrl(key)
-        val verdict = TargetUrl.validate(url, config.allowedHosts)
-        if (verdict is TargetUrl.Verdict.Invalid) return CreateSessionResult.Rejected(400, verdict.reason)
-        val target = TargetUrl.split((verdict as TargetUrl.Verdict.Ok).url)
+        val resolved = mutableListOf<ResolvedTarget>()
+        for (item in requested) {
+            val provider = catalog.byId(item.provider.trim())
+                ?: return CreateSessionResult.Rejected(400, "未知直播平台：${item.provider}")
+            val key = item.key.trim()
+            if (key.isEmpty()) return CreateSessionResult.Rejected(400, "${provider.keyLabel}不能为空")
+            if (key.length > MAX_KEY_LENGTH) return CreateSessionResult.Rejected(400, "${provider.keyLabel}过长")
 
-        val height = clamp(request.height, provider.maxHeight, config.maxHeight)
-        val fps = clamp(request.fps, provider.maxFps, config.maxFps)
-        val bitrate = clamp(request.bitrateKbps, provider.maxBitrateKbps, config.maxBitrateKbps)
+            val url = provider.ingestUrl(key)
+            val verdict = TargetUrl.validate(url, config.allowedHosts)
+            if (verdict is TargetUrl.Verdict.Invalid) return CreateSessionResult.Rejected(400, verdict.reason)
+            val ok = verdict as TargetUrl.Verdict.Ok
+            resolved += ResolvedTarget(provider, TargetUrl.split(ok.url), ok.url)
+        }
+        // 同一个地址填两次就去重（例如两个目标都选了同一平台的同一个密钥）
+        val targets = resolved.distinctBy { it.url }
+        if (targets.isEmpty()) return CreateSessionResult.Rejected(400, "没有有效的推流目标")
+
+        val providers = targets.map { it.provider }
+        val height = clamp(request.height, providers.minOf { it.maxHeight }, config.maxHeight)
+        val fps = clamp(request.fps, providers.minOf { it.maxFps }, config.maxFps)
+        val bitrate = clamp(request.bitrateKbps, providers.minOf { it.maxBitrateKbps }, config.maxBitrateKbps)
 
         synchronized(this) {
             if (sessions.size >= config.maxSessions) {
@@ -80,25 +108,26 @@ class SessionManager(
 
             val session = LiveSession(
                 id = randomToken(8),
-                provider = provider,
-                target = target,
+                providers = providers,
+                targets = targets.map { it.target },
+                targetUrls = targets.map { it.url },
                 config = config,
                 height = height,
                 fps = fps,
                 bitrateKbps = bitrate,
                 audio = request.audio,
                 clientIp = clientIp,
-                clientFactory = clientFactory,
+                sinkFactory = sinkFactory,
             )
             sessions[session.id] = session
             val nonce = randomToken(16)
             nonces[nonce] = NonceEntry(session, System.currentTimeMillis() + config.nonceTtl.inWholeMilliseconds)
             log.info(
-                "live session created: id={} provider={} ip={} target={} {}p{} {}kbps",
+                "live session created: id={} targets={} ip={} urls={} {}p{} {}kbps",
                 session.id,
-                provider.id,
+                providers.joinToString("+") { it.id },
                 clientIp,
-                TargetUrl.redact(url),
+                targets.joinToString(",") { TargetUrl.redact(it.url) },
                 height,
                 fps,
                 bitrate,

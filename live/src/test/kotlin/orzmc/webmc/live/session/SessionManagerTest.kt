@@ -147,3 +147,92 @@ class SessionManagerTest {
         error("session 未进入 ${expected}，当前 ${session.state}（${session.error}）")
     }
 }
+
+class MultiTargetSessionTest {
+
+    private fun config() = LiveRelayConfig(
+        token = "secret",
+        maxSessions = 4,
+        maxSessionsPerIp = 4,
+        maxTargetsPerSession = 2,
+        allowedHosts = LiveRelayConfig.DEFAULT_ALLOWED_HOSTS,
+    )
+
+    @Test
+    fun createsSessionWithTwoPlatforms() {
+        val sink = RecordingSink2()
+        val cfg = config()
+        val sessions = SessionManager(cfg, ProviderCatalog.default(cfg)) { _ -> sink }
+        val created = sessions.create(
+            CreateSessionRequest(
+                targets = listOf(
+                    StreamTarget("youtube", "yt-key"),
+                    StreamTarget("bilibili", "?streamname=live_1&key=abc"),
+                ),
+                height = 720,
+                fps = 30,
+                bitrateKbps = 2500,
+            ),
+            "10.0.0.1",
+        )
+        val ok = assertIs<CreateSessionResult.Ok>(created)
+        assertEquals("youtube+bilibili", ok.session.stats().provider)
+        assertEquals(2, ok.session.targets.size)
+        assertEquals(2, ok.session.stats().targets.size)
+        sessions.close()
+    }
+
+    @Test
+    fun rejectsTooManyTargets() {
+        val cfg = config()
+        val sessions = SessionManager(cfg, ProviderCatalog.default(cfg)) { _ -> RecordingSink2() }
+        val rejected = sessions.create(
+            CreateSessionRequest(
+                targets = listOf(
+                    StreamTarget("youtube", "a"),
+                    StreamTarget("bilibili", "?b=1"),
+                    StreamTarget("youtube", "c"),
+                ),
+            ),
+            "10.0.0.2",
+        )
+        val r = assertIs<CreateSessionResult.Rejected>(rejected)
+        assertEquals(400, r.status)
+        assertTrue(r.message.contains("最多同时推到"))
+        sessions.close()
+    }
+
+    @Test
+    fun dedupesIdenticalTargets() {
+        val cfg = config()
+        val sessions = SessionManager(cfg, ProviderCatalog.default(cfg)) { _ -> RecordingSink2() }
+        val created = sessions.create(
+            CreateSessionRequest(
+                targets = listOf(
+                    StreamTarget("youtube", "same-key"),
+                    StreamTarget("youtube", "same-key"),
+                ),
+            ),
+            "10.0.0.3",
+        )
+        val ok = assertIs<CreateSessionResult.Ok>(created)
+        assertEquals(1, ok.session.targets.size)
+        sessions.close()
+    }
+
+    @Test
+    fun keepsBackwardCompatibleSingleTarget() {
+        val cfg = config()
+        val sessions = SessionManager(cfg, ProviderCatalog.default(cfg)) { _ -> RecordingSink2() }
+        val created = sessions.create(CreateSessionRequest(provider = "bilibili", key = "?a=1"), "10.0.0.4")
+        val ok = assertIs<CreateSessionResult.Ok>(created)
+        assertEquals(1, ok.session.targets.size)
+        sessions.close()
+    }
+
+    private class RecordingSink2 : orzmc.webmc.live.rtmp.StreamSink {
+        override fun connectAndPublish() = Unit
+        override fun sendTag(tag: orzmc.webmc.live.flv.FlvTag) = Unit
+        override fun close() = Unit
+    }
+}

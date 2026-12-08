@@ -20,6 +20,11 @@
 
   var token = new URLSearchParams(location.search).get('token') || '';
   var selectProvider = document.getElementById('live-provider');
+  var selectProvider2 = document.getElementById('live-provider2');
+  var inputKey2 = document.getElementById('live-key2');
+  var key2Field = document.getElementById('live-key2-field');
+  var labelKey2 = document.getElementById('live-key2-label');
+  var hintKey2 = document.getElementById('live-key2-hint');
   var selectMode = document.getElementById('live-mode');
   var modeHint = document.getElementById('live-mode-hint');
   var inputKey = document.getElementById('live-key');
@@ -64,11 +69,18 @@
 
   function fillProviders() {
     selectProvider.innerHTML = '';
+    if (selectProvider2) selectProvider2.innerHTML = '<option value="">不推第二个平台</option>';
     cfg.providers.forEach(function (p) {
       var option = document.createElement('option');
       option.value = p.id;
       option.textContent = p.name;
       selectProvider.appendChild(option);
+      if (selectProvider2) {
+        var option2 = document.createElement('option');
+        option2.value = p.id;
+        option2.textContent = p.name;
+        selectProvider2.appendChild(option2);
+      }
     });
     // 默认平台（默认 YouTube）；被裁剪掉时自然回落到第一个
     if (cfg.defaultProvider && selectProvider.querySelector('option[value="' + cfg.defaultProvider + '"]')) {
@@ -119,6 +131,33 @@
     return [range[0], Math.min(range[1], p.maxBitrateKbps)];
   }
 
+  /** 选中的推流平台（主 + 可选副平台）。 */
+  function selectedProviders() {
+    var list = [provider()];
+    var second = selectProvider2 && selectProvider2.value ? providerById(selectProvider2.value) : null;
+    if (second && second.id !== list[0].id) list.push(second);
+    return list;
+  }
+
+  function providerById(id) {
+    for (var i = 0; i < cfg.providers.length; i++) {
+      if (cfg.providers[i].id === id) return cfg.providers[i];
+    }
+    return null;
+  }
+
+  /** 多平台同播时取各平台上限的交集（B 站 30fps、YouTube 60fps → 30）。 */
+  function limitsFor(providers) {
+    var p = providers[0];
+    return {
+      maxHeight: Math.min.apply(null, providers.map(function (x) { return x.maxHeight; })),
+      maxFps: Math.min.apply(null, providers.map(function (x) { return x.maxFps; })),
+      maxBitrateKbps: Math.min.apply(null, providers.map(function (x) { return x.maxBitrateKbps; })),
+      id: p.id,
+      name: providers.map(function (x) { return x.name; }).join(' + ')
+    };
+  }
+
   /**
    * 自动档位：按「当前画面尺寸」+「平台建议」决定分辨率/帧率/码率，用户不用选。
    * tier 向下取标准档（2160/1440/1080/720/480），帧率只给 30（60fps 需两倍码率与编码能力）。
@@ -154,7 +193,7 @@
   /** 弹窗里的只读摘要：自动选了哪一档。 */
   function updateAutoSummary() {
     if (!autoSummary) return;
-    var p = provider();
+    var p = limitsFor(selectedProviders());
     var size = currentCanvasSize();
     var profile = autoProfile(size ? size.width : 1280, size ? size.height : 720, p);
     var src = size ? size.width + '×' + size.height : '未知';
@@ -171,10 +210,32 @@
 
   function refreshLimits() {
     var p = provider();
+    // 第二个平台的下拉里排除主平台（同一个平台不支持双路）
+    if (selectProvider2) {
+      var keep = selectProvider2.value && selectProvider2.value !== p.id ? selectProvider2.value : '';
+      selectProvider2.innerHTML = '<option value="">不推第二个平台</option>';
+      cfg.providers.forEach(function (x) {
+        if (x.id === p.id) return;
+        var option = document.createElement('option');
+        option.value = x.id;
+        option.textContent = x.name;
+        selectProvider2.appendChild(option);
+      });
+      selectProvider2.value = keep;
+    }
     labelKey.textContent = p.keyLabel;
     inputKey.placeholder = p.keyHint || '';
     hintKey.textContent = p.keyHint || '';
     noteProvider.textContent = p.note || '';
+    var second = selectProvider2 && selectProvider2.value ? providerById(selectProvider2.value) : null;
+    if (key2Field) key2Field.hidden = !second;
+    if (second) {
+      if (labelKey2) labelKey2.textContent = second.keyLabel + '（' + second.name + '）';
+      if (inputKey2) inputKey2.placeholder = second.keyHint || '';
+      if (hintKey2) hintKey2.textContent = second.keyHint || '';
+    } else if (inputKey2) {
+      inputKey2.value = '';
+    }
     updateAutoSummary();
   }
 
@@ -687,11 +748,23 @@
   /* --------------------------------------------------------------- 推流 */
 
   async function start() {
-    var p = provider();
+    var mainProvider = provider();
+    var providers = selectedProviders();
+    var p = limitsFor(providers);
     var key = inputKey.value.trim();
     if (!key) {
-      setMessage(p.keyLabel + '不能为空', true);
+      setMessage(mainProvider.keyLabel + '不能为空', true);
       return;
+    }
+    var extraTargets = [];
+    if (providers.length > 1) {
+      var secondProvider = providers[1];
+      var key2 = inputKey2 ? inputKey2.value.trim() : '';
+      if (!key2) {
+        setMessage('第二个平台（' + secondProvider.name + '）的' + secondProvider.keyLabel + '不能为空，或把第二平台改成「不推」', true);
+        return;
+      }
+      extraTargets.push({ provider: secondProvider.id, key: key2 });
     }
     startButton.disabled = true;
     setMessage('正在创建推流会话…');
@@ -712,8 +785,7 @@
       var created = await api('/live/api/sessions', {
         method: 'POST',
         body: JSON.stringify({
-          provider: p.id,
-          key: key,
+          targets: [{ provider: mainProvider.id, key: key }].concat(extraTargets),
           height: height,
           fps: fps,
           bitrateKbps: auto.bitrateKbps,
@@ -721,6 +793,7 @@
         })
       });
       inputKey.value = '';
+      if (inputKey2) inputKey2.value = '';
 
       if (canvasMode) {
         setMessage('正在采集游戏画面…');
@@ -856,14 +929,25 @@
       timer: 0
     };
 
-    ws.onopen = function () {
-      setMessage('已连接服务端，等待平台确认…');
+    // 等服务端「平台连接成功」再开始发数据，避免连接期间把缓冲撑满
+    var pumped = false;
+    function startPump() {
+      if (pumped) return;
+      pumped = true;
+      if (live.pumpTimeout) { clearTimeout(live.pumpTimeout); live.pumpTimeout = 0; }
       pump(videoConfig, audioConfig, encW, encH, auto.fps, stream.__crop || null);
+    }
+    ws.onopen = function () {
+      setMessage('已连接服务端，正在等待平台确认（最多 20 秒）…');
+      live.pumpTimeout = setTimeout(function () {
+        if (!pumped) fail('平台连接超时（串流密钥错误或网络不通）');
+      }, 20000);
     };
     ws.onmessage = function (event) {
       if (typeof event.data !== 'string') return;
       var stats;
       try { stats = JSON.parse(event.data); } catch (e) { return; }
+      if (stats.type === 'ready' || stats.state === 'live') startPump();
       onStats(stats);
     };
     ws.onerror = function () { fail('与服务端的连接出错'); };
@@ -1241,6 +1325,7 @@
     live = null;
     console.warn('[webmc-live] stop:', reason || '(no reason)', 'wsState=' + (state.ws && state.ws.readyState));
     clearInterval(state.timer);
+    if (state.pumpTimeout) clearTimeout(state.pumpTimeout);
     try {
       if (state.ws && state.ws.readyState === 1 && reason) {
         state.ws.send(JSON.stringify({ type: 'stop', reason: reason }));
@@ -1296,6 +1381,7 @@
   document.getElementById('live-close').addEventListener('click', closeDialog);
   document.getElementById('live-cancel').addEventListener('click', closeDialog);
   selectProvider.addEventListener('change', refreshLimits);
+  if (selectProvider2) selectProvider2.addEventListener('change', refreshLimits);
   selectMode.addEventListener('change', syncMode);
   form.addEventListener('submit', function (event) {
     event.preventDefault();

@@ -31,6 +31,7 @@ import orzmc.webmc.live.session.CreateSessionRequest
 import orzmc.webmc.live.session.CreateSessionResult
 import orzmc.webmc.live.session.LiveSession
 import orzmc.webmc.live.session.SessionState
+import orzmc.webmc.live.session.StreamTarget
 import org.slf4j.LoggerFactory
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -73,8 +74,9 @@ internal fun Route.liveRoutes(relay: LiveRelay) {
                 }
             val result = relay.sessions.create(
                 CreateSessionRequest(
-                    provider = body.provider,
-                    key = body.key,
+                    provider = body.provider.orEmpty(),
+                    key = body.key.orEmpty(),
+                    targets = body.targets.orEmpty().map { StreamTarget(it.provider, it.key) },
                     height = body.height,
                     fps = body.fps,
                     bitrateKbps = body.bitrateKbps,
@@ -90,7 +92,7 @@ internal fun Route.liveRoutes(relay: LiveRelay) {
                             CreateSessionResponse.serializer(),
                             CreateSessionResponse(
                                 id = session.id,
-                                provider = session.provider.id,
+                                provider = session.providers.joinToString("+") { it.id },
                                 ingestPath = "/live/ingest/${result.nonce}",
                                 expiresInSec = relay.config.nonceTtl.inWholeSeconds.toInt(),
                                 height = session.height,
@@ -147,6 +149,19 @@ internal fun Route.liveRoutes(relay: LiveRelay) {
                     delay(1000)
                 }
             }
+            // 平台连接完成后再让前端开始发数据：避免连接期间把 WS 缓冲撑满（多目标时更容易）。
+            val readySignal = launch {
+                while (isActive) {
+                    when (session.state) {
+                        SessionState.LIVE -> {
+                            send(Frame.Text("""{"type":"ready","id":"${session.id}"}"""))
+                            break
+                        }
+                        SessionState.FAILED, SessionState.STOPPED -> break
+                        else -> delay(150)
+                    }
+                }
+            }
             try {
                 for (frame in incoming) {
                     when (frame) {
@@ -168,6 +183,7 @@ internal fun Route.liveRoutes(relay: LiveRelay) {
                 }
             } finally {
                 ticker.cancel()
+                readySignal.cancel()
                 if (session.state == SessionState.CONNECTING || session.state == SessionState.LIVE) {
                     session.stop("推流连接已关闭")
                 }
@@ -235,16 +251,25 @@ private fun LiveSession.toStatsMessage() = StatsMessage(
     bytesSent = stats().bytesSent,
     height = height,
     fps = fps,
+    targets = targetStatuses().map { it.toDto() },
 )
 
 @Serializable
 internal data class CreateSessionBody(
-    val provider: String = "",
-    val key: String = "",
+    val provider: String? = null,
+    val key: String? = null,
+    /** 多目标（服务端扇出）；为空时用上面的 provider/key。 */
+    val targets: List<CreateSessionTargetBody>? = null,
     val height: Int? = null,
     val fps: Int? = null,
     val bitrateKbps: Int? = null,
     val audio: Boolean = true,
+)
+
+@Serializable
+internal data class CreateSessionTargetBody(
+    val provider: String = "",
+    val key: String = "",
 )
 
 @Serializable
@@ -297,6 +322,22 @@ internal data class SessionStatsDto(
     val height: Int,
     val fps: Int,
     val bitrateKbps: Int,
+    val targets: List<TargetStatusDto> = emptyList(),
+)
+
+@Serializable
+internal data class TargetStatusDto(
+    val provider: String,
+    val target: String,
+    val connected: Boolean,
+    val error: String? = null,
+)
+
+private fun orzmc.webmc.live.rtmp.TargetStatus.toDto() = TargetStatusDto(
+    provider = provider,
+    target = target,
+    connected = connected,
+    error = error,
 )
 
 private fun orzmc.webmc.live.session.SessionStats.toDto() = SessionStatsDto(
@@ -310,6 +351,7 @@ private fun orzmc.webmc.live.session.SessionStats.toDto() = SessionStatsDto(
     height = height,
     fps = fps,
     bitrateKbps = bitrateKbps,
+    targets = targets.map { it.toDto() },
 )
 
 @Serializable
@@ -327,4 +369,5 @@ internal data class StatsMessage(
     val bytesSent: Long,
     val height: Int,
     val fps: Int,
+    val targets: List<TargetStatusDto> = emptyList(),
 )

@@ -4,9 +4,11 @@ import orzmc.webmc.live.LiveRelayConfig
 import orzmc.webmc.live.flv.FlvTagParser
 import orzmc.webmc.live.provider.StreamProvider
 import orzmc.webmc.live.provider.TargetUrl
+import orzmc.webmc.live.rtmp.MultiSink
 import orzmc.webmc.live.rtmp.RtmpClient
 import orzmc.webmc.live.rtmp.RtmpException
 import orzmc.webmc.live.rtmp.StreamSink
+import orzmc.webmc.live.rtmp.TargetStatus
 import org.slf4j.LoggerFactory
 import java.io.Closeable
 import java.util.concurrent.ArrayBlockingQueue
@@ -23,16 +25,21 @@ enum class SessionState { CONNECTING, LIVE, STOPPED, FAILED }
  */
 class LiveSession internal constructor(
     val id: String,
-    val provider: StreamProvider,
-    val target: TargetUrl.RtmpTarget,
+    val providers: List<StreamProvider>,
+    val targets: List<TargetUrl.RtmpTarget>,
+    val targetUrls: List<String>,
     private val config: LiveRelayConfig,
     val height: Int,
     val fps: Int,
     val bitrateKbps: Int,
     val audio: Boolean,
     val clientIp: String,
-    private val clientFactory: (TargetUrl.RtmpTarget) -> StreamSink = { RtmpClient(it, config.connectTimeout) },
+    /** 测试可注入；默认按目标列表构建 [MultiSink]（服务端扇出）。 */
+    private val sinkFactory: ((List<TargetUrl.RtmpTarget>) -> StreamSink)? = null,
 ) : Closeable {
+
+    /** 主平台（兼容旧字段/日志）。 */
+    val provider: StreamProvider get() = providers.first()
 
     private val log = LoggerFactory.getLogger(LiveSession::class.java)
     private val queue = ArrayBlockingQueue<ByteArray>(QUEUE_CHUNKS)
@@ -83,9 +90,11 @@ class LiveSession internal constructor(
     private var worker: Thread? = null
     private var watchdog: Thread? = null
 
-    /** 日志/接口用的脱敏推流地址。 */
+    /** 日志用的脱敏推流地址（多目标时用逗号分隔）。 */
     val redactedUrl: String
-        get() = "${if (target.tls) "rtmps" else "rtmp"}://${target.host}:${target.port}/***"
+        get() = targets.mapIndexed { i, t ->
+            "${providers.getOrElse(i) { providers.first() }.id}@${t.host}"
+        }.joinToString(",")
 
     /** WS 连上后调用：开始连接平台并准备把分片转发出去。幂等。 */
     fun start() {
@@ -116,7 +125,7 @@ class LiveSession internal constructor(
 
     fun stats(): SessionStats = SessionStats(
         id = id,
-        provider = provider.id,
+        provider = providers.joinToString("+") { it.id },
         state = state.name.lowercase(),
         error = error,
         uptimeMs = System.currentTimeMillis() - startedAt,
@@ -128,7 +137,23 @@ class LiveSession internal constructor(
         height = height,
         fps = fps,
         bitrateKbps = bitrateKbps,
+        targets = targetStatuses(),
     )
+
+    /** 每个目标的连接状态（多平台扇出时用于前端展示）。 */
+    fun targetStatuses(): List<TargetStatus> {
+        val multi = client as? MultiSink
+        if (multi != null) return multi.statuses()
+        val connected = state == SessionState.LIVE
+        return targets.mapIndexed { i, _ ->
+            TargetStatus(
+                provider = providers.getOrElse(i) { providers.first() }.id,
+                target = targetUrls.getOrElse(i) { "" },
+                connected = connected,
+                error = error,
+            )
+        }
+    }
 
     fun stop(reason: String = "已停止推流") {
         if (state == SessionState.STOPPED) return
@@ -163,7 +188,7 @@ class LiveSession internal constructor(
 
     private fun runWorker() {
         try {
-            val c = clientFactory(target)
+            val c = sinkFactory?.invoke(targets) ?: defaultSink()
             client = c
             c.connectAndPublish()
             synchronized(this) {
@@ -173,7 +198,14 @@ class LiveSession internal constructor(
                 }
                 state = SessionState.LIVE
             }
-            log.info("live session {} live: {} {}p{} {}kbps", id, provider.id, height, fps, bitrateKbps)
+            log.info(
+                "live session {} live: targets={} {}p{} {}kbps",
+                id,
+                providers.joinToString("+") { it.id },
+                height,
+                fps,
+                bitrateKbps,
+            )
             while (state == SessionState.LIVE || state == SessionState.CONNECTING) {
                 val chunk = queue.poll(POLL_MS, TimeUnit.MILLISECONDS) ?: continue
                 queuedBytes.addAndGet(-chunk.size)
@@ -207,6 +239,17 @@ class LiveSession internal constructor(
         }
     }
 
+    private fun defaultSink(): StreamSink = MultiSink(
+        targets.mapIndexed { i, target ->
+            val provider = providers.getOrElse(i) { providers.first() }
+            MultiSink.Entry(
+                provider = provider.id,
+                redactedTarget = "${if (target.tls) "rtmps" else "rtmp"}://${target.host}:${target.port}/***",
+                sink = RtmpClient(target, config.connectTimeout),
+            )
+        },
+    )
+
     private fun thread(name: String, body: () -> Unit): Thread =
         Thread(body, name).apply { isDaemon = true; start() }
 
@@ -229,4 +272,5 @@ data class SessionStats(
     val height: Int,
     val fps: Int,
     val bitrateKbps: Int,
+    val targets: List<TargetStatus> = emptyList(),
 )
