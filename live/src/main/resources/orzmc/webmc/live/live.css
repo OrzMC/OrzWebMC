@@ -76,3 +76,11 @@
 .live-inline>span{flex:0 0 auto;white-space:nowrap}
 .live-inline select{flex:0 1 230px;min-width:150px}
 .live-dialog{width:min(440px,calc(100vw - 24px))}
+
+/* ---- 预览面板：可拖拽缩放 + 全屏（看 1:1 原始像素） ---- */
+.live-preview{width:min(560px,46vw);min-width:300px;resize:both;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px)}
+.live-preview-tools{display:flex;gap:2px}
+.live-preview-tools button{font-size:13px}
+.live-preview:fullscreen,.live-preview.max{right:auto;bottom:auto;left:12px;top:12px;width:calc(100vw - 24px);height:calc(100vh - 24px);max-width:none;max-height:none;resize:none;display:flex;flex-direction:column;background:#05070b}
+.live-preview:fullscreen{left:0;top:0;width:100vw;height:100vh;border-radius:0;border:0}
+.live-preview:fullscreen canvas,.live-preview.max canvas{margin:auto;flex:0 1 auto}

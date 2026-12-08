@@ -42,6 +42,7 @@
   var previewStats = document.getElementById('live-preview-stats');
   var previewTitle = document.getElementById('live-preview-title');
   var previewClose = document.getElementById('live-preview-close');
+  var previewFull = document.getElementById('live-preview-full');
 
   var live = null; // 当前推流状态
   var hasEncoder = !!(window.VideoEncoder && window.VideoFrame);
@@ -305,6 +306,7 @@
   // 未推流：直接预览采集画面（不编码、不建会话、服务端完全不知情）。
   var preview = {
     mode: null,        // 'encoded' | 'raw'
+    frozen: false,     // 点击画面冻结，方便逐帧看清晰度
     decoder: null,
     descKey: '',
     frames: 0,
@@ -312,7 +314,9 @@
     fps: 0,
     rawStream: null,
     rawVideo: null,
-    rawRaf: 0
+    rawRaf: 0,
+    savedW: '',
+    savedH: ''
   };
 
   function previewVisible() {
@@ -320,7 +324,83 @@
   }
 
   function setPreviewStats(text) {
+    preview.lastStats = text;
     if (previewStats) previewStats.textContent = text;
+  }
+
+  /** 冻结状态直接补在状态栏尾部（不重画画面，所以不会自然刷新）。 */
+  function markFrozen() {
+    var base = (preview.lastStats || '').replace(/ · 已冻结$/, '');
+    setPreviewStats(base + (preview.frozen ? ' · 已冻结' : ''));
+  }
+
+  function previewFullscreen() {
+    return !!previewPanel && document.fullscreenElement === previewPanel;
+  }
+
+  /** 状态栏尾部：当前是 1:1 还是被缩小到百分之多少。 */
+  function displayTag() {
+    if (!previewCanvas || !previewCanvas.width) return '';
+    var css = previewCanvas.getBoundingClientRect().width;
+    if (!css) return '';
+    var pct = Math.round(css / previewCanvas.width * 100);
+    return ' · 显示 ' + (pct >= 99 ? '1:1' : pct + '%');
+  }
+
+  /**
+   * 预览面板的布局：普通模式宽度跟面板走、高度自适应；全屏模式在可用空间里按比例放到最大
+   * （1080p 画面 + 1080p 屏幕时就是 1:1 原始像素，肉眼判断清晰度）。
+   */
+  function previewMaxed() {
+    return !!previewPanel && (previewFullscreen() || previewPanel.classList.contains('max'));
+  }
+
+  function layoutPreview() {
+    if (!previewCanvas || !previewPanel || previewPanel.hidden) return;
+    var cw = previewCanvas.width, ch = previewCanvas.height;
+    if (!cw || !ch) return;
+    if (!previewMaxed()) {
+      // 普通浮窗：宽度完全交给面板自己（resize:both 拖出来的尺寸不要覆盖），高度按画面比例
+      previewCanvas.style.width = '100%';
+      previewCanvas.style.height = 'auto';
+      return;
+    }
+    // 放大/全屏：面板铺满可用空间，画面按比例尽量大（1080p 画面 + 1080p 屏幕时就是 1:1）
+    if (!previewFullscreen()) {
+      previewPanel.style.width = 'calc(100vw - 24px)';
+      previewPanel.style.height = 'calc(100vh - 24px)';
+    }
+    var head = previewPanel.querySelector('.live-preview-head');
+    var boxW = previewPanel.clientWidth - 2;
+    var boxH = previewPanel.clientHeight - (head ? head.offsetHeight : 0) - (previewStats ? previewStats.offsetHeight : 0) - 2;
+    if (boxW <= 0 || boxH <= 0) return;
+    var scale = Math.min(boxW / cw, boxH / ch);
+    previewCanvas.style.width = Math.round(cw * scale) + 'px';
+    previewCanvas.style.height = Math.round(ch * scale) + 'px';
+  }
+
+  function togglePreviewFull() {
+    if (!previewPanel) return;
+    if (previewMaxed()) {
+      previewPanel.classList.remove('max');
+      if (previewFullscreen() && document.exitFullscreen) document.exitFullscreen().catch(function () { });
+      // 还原用户拖出来的浮窗尺寸
+      previewPanel.style.width = preview.savedW || '';
+      previewPanel.style.height = preview.savedH || '';
+      layoutPreview();
+      return;
+    }
+    // 记住用户手动拖过的大小，退出全屏时还原
+    preview.savedW = previewPanel.style.width;
+    preview.savedH = previewPanel.style.height;
+    if (previewPanel.requestFullscreen) {
+      var done = previewPanel.requestFullscreen();
+      if (done && done.catch) done.catch(function () { previewPanel.classList.add('max'); layoutPreview(); });
+    } else {
+      previewPanel.classList.add('max');
+      layoutPreview();
+    }
+    setTimeout(layoutPreview, 60);
   }
 
   function stopEncodedPreview() {
@@ -344,7 +424,15 @@
   }
 
   function hidePreview() {
-    if (previewPanel) previewPanel.hidden = true;
+    if (previewFullscreen() && document.exitFullscreen) document.exitFullscreen().catch(function () { });
+    preview.frozen = false;
+    if (previewPanel) {
+      previewPanel.hidden = true;
+      previewPanel.classList.remove('max');
+      previewPanel.style.width = preview.savedW || '';
+      previewPanel.style.height = preview.savedH || '';
+    }
+    if (previewFull) previewFull.textContent = '⤢';
     if (previewPanel) previewPanel.classList.remove('raw');
     stopEncodedPreview();
     stopRawPreview();
@@ -356,6 +444,8 @@
   function showPreview(mode) {
     if (!previewPanel) return false;
     previewPanel.hidden = false;
+    preview.frozen = false;
+    requestAnimationFrame(layoutPreview);
     previewPanel.classList.toggle('raw', mode === 'raw');
     if (previewTitle) previewTitle.textContent = mode === 'encoded' ? '本地预览 · 编码后画质' : '本地预览 · 仅采集（未编码）';
     preview.mode = mode;
@@ -370,11 +460,13 @@
 
   function drawPreviewFrame(frame) {
     if (!previewCtx || !previewCanvas) { frame.close(); return; }
+    if (preview.frozen) { frame.close(); return; }
     var w = frame.displayWidth || frame.codedWidth || 16;
     var h = frame.displayHeight || frame.codedHeight || 9;
     if (previewCanvas.width !== w || previewCanvas.height !== h) {
       previewCanvas.width = w;
       previewCanvas.height = h;
+      layoutPreview();
     }
     try { previewCtx.drawImage(frame, 0, 0, w, h); } catch (e) { }
     frame.close();
@@ -389,7 +481,8 @@
       var kbps = live && live.bitrateUsed ? live.bitrateUsed : 0;
       setPreviewStats(w + '×' + h + ' · ' + preview.fps + ' fps · 目标 ' + kbps + ' kbps'
         + (live && live.dropped ? ' · 丢帧 ' + live.dropped : '')
-        + (previewPanel && previewPanel.classList.contains('raw') ? '（未编码）' : ''));
+        + (previewPanel && previewPanel.classList.contains('raw') ? '（未编码）' : '')
+        + displayTag() + (preview.frozen ? ' · 已冻结' : ''));
     }
   }
 
@@ -470,6 +563,12 @@
         previewCanvas.width = vw;
         previewCanvas.height = vh;
       }
+      if (preview.frozen) {
+        var fnow = Date.now();
+        if (!preview.fpsAt || fnow - preview.fpsAt >= 2000) { preview.fpsAt = fnow; markFrozen(); }
+        preview.rawRaf = requestAnimationFrame(draw);
+        return;
+      }
       try { previewCtx.drawImage(video, 0, 0, previewCanvas.width, previewCanvas.height); } catch (e) { }
       preview.frames++;
       var now = Date.now();
@@ -478,7 +577,8 @@
         preview.fps = Math.round(preview.frames * 1000 / (now - preview.fpsAt));
         preview.frames = 0;
         preview.fpsAt = now;
-        setPreviewStats(previewCanvas.width + '×' + previewCanvas.height + ' · ' + preview.fps + ' fps · 未编码（不占服务端）');
+        setPreviewStats(previewCanvas.width + '×' + previewCanvas.height + ' · ' + preview.fps + ' fps · 未编码（不占服务端）'
+          + displayTag() + (preview.frozen ? ' · 已冻结' : ''));
       }
       preview.rawRaf = requestAnimationFrame(draw);
     };
@@ -522,6 +622,27 @@
     attachFrameHotkeys();
   }
   if (previewClose) previewClose.addEventListener('click', hidePreview);
+  if (previewFull) previewFull.addEventListener('click', togglePreviewFull);
+  if (previewCanvas) {
+    previewCanvas.title = '点击冻结当前画面（再点继续）';
+    previewCanvas.addEventListener('click', function () {
+      preview.frozen = !preview.frozen;
+      previewCanvas.title = preview.frozen ? '已冻结，点击继续' : '点击冻结当前画面（再点继续）';
+      markFrozen();
+    });
+  }
+  document.addEventListener('fullscreenchange', function () {
+    if (previewFull) previewFull.textContent = previewMaxed() ? '⤡' : '⤢';
+    if (!previewMaxed()) {
+      previewPanel.style.width = preview.savedW || '';
+      previewPanel.style.height = preview.savedH || '';
+    }
+    layoutPreview();
+  });
+  window.addEventListener('resize', layoutPreview);
+  if (typeof ResizeObserver === 'function' && previewPanel) {
+    new ResizeObserver(function () { if (!previewFullscreen()) layoutPreview(); }).observe(previewPanel);
+  }
 
   /* ------------------------------------------------------------- 采集编码 */
 
