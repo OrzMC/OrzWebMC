@@ -183,15 +183,23 @@
     }
     var mode = selectMode.value;
     var canvasMode = mode === 'canvas';
+    var pageMode = mode === 'page';
     var hybrid = mode === 'hybrid';
     inputAudio.disabled = canvasMode;
     if (canvasMode) inputAudio.checked = false;
-    if (hybrid) inputAudio.checked = true; // 选混合模式就是要声音
+    if (hybrid || pageMode) inputAudio.checked = true; // 这两种模式就是要声音
+    // page 模式要拍到工具栏，不能把工具栏藏起来
+    if (inputHidebar) {
+      inputHidebar.disabled = pageMode;
+      if (pageMode) inputHidebar.checked = false;
+    }
     modeHint.textContent = canvasMode
       ? '直接采集同源 iframe 里的游戏 canvas：不弹选择框、不占用屏幕共享指示器，但不包含游戏声音；推流期间请保持该标签页在前台（切到后台浏览器会暂停渲染）。'
       : (hybrid
         ? '视频只取游戏 canvas（不含工具栏/浏览器边框）；声音需要浏览器授权：弹框里选当前标签页并勾选「分享标签页音频」。'
-        : '会弹系统选择框，视频是整个标签页（含工具栏）；选当前标签页并勾选「分享标签页音频」才有声音。');
+        : (pageMode
+          ? '只拍「播放壳」这一块：游戏 + 工具栏（不含浏览器标签栏/地址栏），切小窗/全屏会跟着变、分辨率自动升降；需要一次系统选择框并勾选「分享标签页音频」。'
+          : '会弹系统选择框，视频是整个标签页（含页面背景）；选当前标签页并勾选「分享标签页音频」才有声音。'));
   }
 
   function setMessage(text, isError) {
@@ -402,6 +410,27 @@
     return null;
   }
 
+  /**
+   * 把「播放壳」的 CSS 矩形换算成采集帧（viewport）里的像素矩形。
+   * 标签页采集的帧 = 视口大小（CSS px × DPR），所以用帧宽/视口宽做比例。
+   */
+  function cropRect(el, settings, stream) {
+    var vw = window.innerWidth || 1;
+    var vh = window.innerHeight || 1;
+    var frameW = (settings && settings.width) || (stream.__size && stream.__size.width) || vw;
+    var frameH = (settings && settings.height) || (stream.__size && stream.__size.height) || vh;
+    var kx = frameW / vw;
+    var ky = frameH / vh;
+    var r = el.getBoundingClientRect();
+    var x = Math.max(0, Math.round(r.left * kx));
+    var y = Math.max(0, Math.round(r.top * ky));
+    var w = Math.max(2, Math.round(r.width * kx));
+    var h = Math.max(2, Math.round(r.height * ky));
+    if (x + w > frameW) w = Math.max(2, frameW - x);
+    if (y + h > frameH) h = Math.max(2, frameH - y);
+    return { x: x, y: y, width: w, height: h, frameW: frameW, frameH: frameH };
+  }
+
   function uint8(source) {
     if (!source) return null;
     if (source instanceof Uint8Array) return source;
@@ -444,8 +473,9 @@
     var mode = selectMode.value;
     var canvasMode = mode === 'canvas' || !canTab;
     var hybrid = !canvasMode && mode === 'hybrid';
-    // canvas 直采不包含音频；混合模式用画布做画面 + 标签页音轨做声音。
-    var wantAudio = canvasMode ? false : (hybrid ? true : inputAudio.checked);
+    var pageMode = !canvasMode && mode === 'page';
+    // canvas 直采不包含音频；hybrid/page 用标签页音轨做声音。
+    var wantAudio = canvasMode ? false : (hybrid || pageMode ? true : inputAudio.checked);
     var stream = null; // 失败时要主动关掉，否则浏览器顶部会一直挂着「共享中」
 
     try {
@@ -487,6 +517,26 @@
           stream = new MediaStream([canvasStream.getVideoTracks()[0]].concat(tabAudio));
           stream.__size = canvasStream.__size;
         }
+      } else if (pageMode) {
+        // 拍整个「播放壳」：游戏 + 工具栏，编码前按 shell 外接矩形裁剪，去掉页面背景。
+        setMessage('请选择当前标签页，并勾选「分享标签页音频」…');
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: fps },
+          audio: true,
+          preferCurrentTab: true,
+          selfBrowserSurface: 'include',
+          surfaceSwitching: 'exclude',
+          systemAudio: 'exclude'
+        });
+        if (!stream.getAudioTracks().length) {
+          setMessage('没有拿到标签页音频，本次直播只推画面。', true);
+          wantAudio = false;
+        }
+        var shellEl = document.querySelector(cfg.shellSelector || '#shell');
+        if (!shellEl) {
+          throw new Error('找不到播放壳容器（' + (cfg.shellSelector || '#shell') + '）');
+        }
+        stream.__crop = shellEl;
       } else {
         setMessage('请选择要直播的标签页（勾选「分享音频」以带上游戏声音）…');
         stream = await navigator.mediaDevices.getDisplayMedia({
@@ -517,6 +567,13 @@
     var fallback = stream.__size || {};
     var srcW = settings.width || fallback.width || 1280;
     var srcH = settings.height || fallback.height || 720;
+
+    var cropEl = stream.__crop || null;
+    if (cropEl) {
+      var crop = cropRect(cropEl, settings, stream);
+      srcW = crop.width;
+      srcH = crop.height;
+    }
 
     var p = provider();
     var auto = autoProfile(srcW, srcH, p);
@@ -571,7 +628,7 @@
 
     ws.onopen = function () {
       setMessage('已连接服务端，等待平台确认…');
-      pump(videoConfig, audioConfig, encW, encH, auto.fps);
+      pump(videoConfig, audioConfig, encW, encH, auto.fps, stream.__crop || null);
     };
     ws.onmessage = function (event) {
       if (typeof event.data !== 'string') return;
@@ -600,7 +657,7 @@
     });
   }
 
-  function pump(videoConfig, audioConfig, width, height, fps) {
+  function pump(videoConfig, audioConfig, width, height, fps, cropEl) {
     var state = live;
     var videoBase = -1;
     var audioBase = -1;
@@ -697,7 +754,10 @@
       var now = Date.now();
       if (now - state.lastReconfigureAt < 8000) return;
       var desired = autoProfile(srcW, srcH, provider());
-      if (desired.height === height) return;
+      var aspectNow = width / height;
+      var aspectNew = desired.width / desired.height;
+      var aspectChanged = Math.abs(aspectNow - aspectNew) / aspectNew > 0.02;
+      if (desired.height === height && !aspectChanged) return;
       // 只在明显变化时动（升档，或降两档以上），避免抖
       if (desired.height < height && (height - desired.height) < 360) return;
       reconfiguring = true;
@@ -743,6 +803,12 @@
     function pollSourceSize() {
       var t = state.stream && state.stream.getVideoTracks()[0];
       var settings = t && t.getSettings ? t.getSettings() : null;
+      if (settings) state.lastSettings = settings;
+      if (cropEl && settings) {
+        var rect = cropRect(cropEl, settings, state.stream);
+        maybeReconfigure(rect.width, rect.height);
+        return;
+      }
       if (settings && settings.width && settings.height) maybeReconfigure(settings.width, settings.height);
     }
     function adaptBitrate() {
@@ -781,20 +847,40 @@
         return;
       }
       if (videoBase < 0) videoBase = timestamp;
-      maybeReconfigure(source.width, source.height);
       var rel = timestamp - videoBase;
       var key = state.lastKeyTs < 0 || rel - state.lastKeyTs >= 2000;
       if (key) state.lastKeyTs = rel;
       var target = source;
       try {
-        if (source.width !== width || source.height !== height) {
+        var needCanvas = !!cropEl || source.width !== width || source.height !== height;
+        if (needCanvas) {
           if (!state.canvas) {
             state.canvas = new OffscreenCanvas(width, height);
             state.ctx = state.canvas.getContext('2d', { alpha: false, desynchronized: true });
           }
-          state.ctx.drawImage(source, 0, 0, width, height);
+          if (cropEl) {
+            // 只画「播放壳」这一块：游戏 + 工具栏
+            var rect = cropRect(cropEl, state.lastSettings || {}, state.stream);
+            maybeReconfigure(rect.width, rect.height);
+            var sRatio = Math.min(width / rect.width, height / rect.height);
+            var dW = Math.max(2, Math.round(rect.width * sRatio));
+            var dH = Math.max(2, Math.round(rect.height * sRatio));
+            var dX = Math.round((width - dW) / 2);
+            var dY = Math.round((height - dH) / 2);
+            if (dX > 0 || dY > 0) {
+              state.ctx.fillStyle = '#000';
+              state.ctx.fillRect(0, 0, width, height);
+            }
+            state.ctx.drawImage(source, rect.x, rect.y,
+              Math.max(2, rect.width), Math.max(2, rect.height), dX, dY, dW, dH);
+          } else {
+            state.ctx.drawImage(source, 0, 0, width, height);
+            maybeReconfigure(source.width, source.height);
+          }
           target = new VideoFrame(state.canvas, { timestamp: timestamp });
           source.close();
+        } else {
+          maybeReconfigure(source.width, source.height);
         }
         if (!state.videoEncoder) return;
         state.videoEncoder.encode(target, { keyFrame: key });
