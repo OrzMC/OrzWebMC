@@ -27,6 +27,8 @@ services:
       # WEBMC_STREAM_ALLOWED_HOSTS: "live-push.bilivideo.com,*.bilivideo.com,a.rtmp.youtube.com,a.rtmps.youtube.com"
       # 并发上限 / 画质上限
       # WEBMC_STREAM_MAX_SESSIONS: "2"
+      # 同一来源 IP 的并发上限（默认 1；多个主播在同一 NAT 后面时调大）
+      # WEBMC_STREAM_MAX_SESSIONS_PER_IP: "1"
       # WEBMC_STREAM_MAX_HEIGHT: "1080"
       # WEBMC_STREAM_MAX_BITRATE: "8000"
 

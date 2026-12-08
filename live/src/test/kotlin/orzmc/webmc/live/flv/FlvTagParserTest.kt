@@ -35,7 +35,7 @@ class FlvTagParserTest {
         assertEquals(FlvTag.VIDEO, tags[0].type)
         assertEquals(0, tags[0].timestamp)
         assertEquals(40, tags[1].timestamp)
-        assertEquals(2, tags[1].payload.size)
+        assertEquals(2, tags[1].size)
     }
 
     @Test
@@ -48,8 +48,8 @@ class FlvTagParserTest {
         assertEquals(2, tags.size)
         assertEquals(1234, tags[0].timestamp)
         assertEquals(5678, tags[1].timestamp)
-        assertEquals(5000, tags[0].payload.size)
-        assertTrue(tags[0].payload.contentEquals(payload))
+        assertEquals(5000, tags[0].size)
+        assertTrue(tags[0].payloadCopy().contentEquals(payload))
     }
 
     @Test

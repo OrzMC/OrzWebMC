@@ -43,7 +43,7 @@ class LiveSession internal constructor(
         if (c != null) {
             try {
                 c.sendTag(tag)
-                bytesSent += tag.payload.size
+                bytesSent += tag.size
             } catch (e: Exception) {
                 fail("推流中断：${e.message ?: "连接已断开"}")
             }

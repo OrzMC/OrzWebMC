@@ -25,25 +25,38 @@ internal class RtmpChunkWriter(private val out: OutputStream) {
         private set
 
     @Synchronized
-    fun writeMessage(csid: Int, type: Int, streamId: Int, timestamp: Int, payload: ByteArray) {
+    fun writeMessage(csid: Int, type: Int, streamId: Int, timestamp: Int, payload: ByteArray) =
+        writeMessage(csid, type, streamId, timestamp, payload, 0, payload.size)
+
+    /** 从 [data] 的 [offset] 开始写 [size] 字节，避免为每个 tag 片段单独分配。 */
+    @Synchronized
+    fun writeMessage(
+        csid: Int,
+        type: Int,
+        streamId: Int,
+        timestamp: Int,
+        data: ByteArray,
+        offset: Int,
+        size: Int,
+    ) {
         writeBasicHeader(csid)
         writeU24(timestamp and 0xFFFFFF)
-        writeU24(payload.size)
+        writeU24(size)
         out.write(type)
         writeLe32(streamId)
         if ((timestamp and 0xFFFFFF) == 0xFFFFFF) writeBe32(timestamp)
 
-        var offset = 0
+        var sent = 0
         var continuation = false
-        if (payload.isEmpty()) {
+        if (size == 0) {
             out.flush()
             return
         }
-        while (offset < payload.size) {
+        while (sent < size) {
             if (continuation) writeBasicHeader(csid, fmt = 3)
-            val n = minOf(chunkSize, payload.size - offset)
-            out.write(payload, offset, n)
-            offset += n
+            val n = minOf(chunkSize, size - sent)
+            out.write(data, offset + sent, n)
+            sent += n
             continuation = true
         }
         out.flush()

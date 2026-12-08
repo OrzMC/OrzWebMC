@@ -26,7 +26,8 @@ const pageUrl = args.get('url');
 const streamKey = args.get('key');
 const mode = args.get('mode') || 'canvas';
 const cdpPort = Number(args.get('cdp') || 9333);
-const chromePath = args.get('chrome') || defaultChrome();
+const chromePath = args.get("chrome") || defaultChrome();
+const holdMs = Number(args.get("hold") || 4) * 1000;
 
 if (!pageUrl || !streamKey) {
   console.error('缺少 --url / --key，见文件头注释');
@@ -115,7 +116,7 @@ async function run() {
   }
   if (!ready) throw new Error('iframe 里没有 canvas（客户端没加载完？）');
 
-  const result = await evalJs(`(async function () {
+  const started = await evalJs(`(async function () {
     var out = {};
     var click = function (el) { el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); };
     click(document.getElementById('live'));
@@ -128,20 +129,30 @@ async function run() {
     provider.dispatchEvent(new Event('change'));
     document.getElementById('live-key').value = ${JSON.stringify(streamKey)};
     click(document.getElementById('live-start'));
-    var started = Date.now();
-    while (Date.now() - started < 15000) {
+    var t0 = Date.now();
+    while (Date.now() - t0 < 15000) {
       await new Promise(function (r) { setTimeout(r, 250); });
       var msg = document.getElementById('live-message').textContent;
       if (/失败|错误|不支持|无法|超时/.test(msg)) break;
+      var d = window.__webmcLiveDebug && window.__webmcLiveDebug();
+      if (d && d.state === 'live') break;
     }
-    await new Promise(function (r) { setTimeout(r, 4000); });
+    return { message: document.getElementById('live-message').textContent };
+  })()`);
+
+  // 保持推流一段时间（默认 4 秒），便于人工/脚本观察码率与资源占用
+  await sleep(holdMs);
+
+  const result = await evalJs(`(function () {
+    var out = {};
     out.message = document.getElementById('live-message').textContent;
     out.fabVisible = !document.getElementById('live-fab').hidden;
     out.debug = window.__webmcLiveDebug ? window.__webmcLiveDebug() : null;
-    click(document.getElementById('live-fab-stop'));
+    var stop = document.getElementById('live-fab-stop');
+    if (stop) stop.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     return out;
   })()`);
 
   const live = !!(result && result.debug && result.debug.state === 'live' && result.debug.bytes > 0);
-  return { ok: live, ...result };
+  return { ok: live, startedWith: started && started.message, ...result };
 }

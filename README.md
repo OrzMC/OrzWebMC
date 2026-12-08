@@ -83,7 +83,7 @@ https://webclient.example.com/play?version=26.3&server=wss%3A%2F%2Fyour-host%3A4
 
 `/play` 工具栏最右侧有「直播」按钮：选平台、粘贴串流密钥即可把当前游戏画面推出去。
 **算力在浏览器**（WebCodecs 编 H.264/AAC），服务端只做 `FLV tag → RTMP 消息` 的字节泵，
-不转码、不带 ffmpeg，每路约占 0.5% CPU。
+不转码、不带 ffmpeg；2 路 1080p30 @ 4.5 Mbps 并发时进程 CPU 约 11.6%（约 5.8%/*路*）。
 
 ```bash
 # 启用直播（不配令牌则完全不注册直播路由、不渲染按钮）

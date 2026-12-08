@@ -94,7 +94,7 @@ class RtmpClient(
         val w = writer ?: throw RtmpException("推流连接尚未建立")
         val csid = if (tag.type == FlvTag.SCRIPT) RtmpChunkWriter.CSID_COMMAND else RtmpChunkWriter.CSID_STREAM
         synchronized(writeLock) {
-            w.writeMessage(csid, tag.type, activeStreamId, tag.timestamp, tag.payload)
+            w.writeMessage(csid, tag.type, activeStreamId, tag.timestamp, tag.data, tag.offset, tag.size)
         }
     }
 

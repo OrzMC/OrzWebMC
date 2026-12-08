@@ -68,7 +68,20 @@ class FlvTagParser(private val onTag: (FlvTag) -> Unit) {
 }
 
 /** FLV tag 类型：8=audio / 9=video / 18=script data（metadata）。 */
-data class FlvTag(val type: Int, val timestamp: Int, val payload: ByteArray) {
+class FlvTag(
+    val type: Int,
+    val timestamp: Int,
+    /** 承载数据的缓冲区（可能大于 payload）。 */
+    val data: ByteArray,
+    val offset: Int,
+    val size: Int,
+) {
+    constructor(type: Int, timestamp: Int, payload: ByteArray) :
+        this(type, timestamp, payload, 0, payload.size)
+
+    /** 只在需要拷贝的场景（错误上报、测试）才用；推流路径直接写 [data] + [offset]/[size]。 */
+    fun payloadCopy(): ByteArray = data.copyOfRange(offset, offset + size)
+
     companion object {
         const val AUDIO = 8
         const val VIDEO = 9

@@ -26,7 +26,7 @@
 |---|---|---|---|
 | 服务端 x264 转码 | **100–150%** 一核 | 60–120 MB | **不采用** |
 | 服务端 `ffmpeg -c copy` | 2–4% | 60–120 MB | 也不采用（要带 ffmpeg 子进程） |
-| **本方案：纯 Kotlin RTMP 字节泵** | **<0.5%** | 几 MB + 4 MB 队列 | 无子进程、镜像不装 ffmpeg |
+| **本方案：纯 Kotlin RTMP 字节泵（实测）** | **~5.8%** 一核 | RSS 基本不变 | 无子进程、镜像不装 ffmpeg；数字见 §9 |
 
 关键设计：**线上格式用 FLV tag**。浏览器编出 H.264（AVC）+ AAC 后自己封 FLV，
 服务端只做 `FLV tag → RTMP 消息` 的拷贝（`rtmp/RtmpClient.kt`），不解析编码内容。
@@ -151,7 +151,8 @@
 - **谁能推流**：只有持令牌的人（`/play` 里没权限时按钮根本不渲染）。同一 IP 默认 1 路、全局 2 路。
 - **SSRF**：只允许 `rtmp`/`rtmps` 且主机命中白名单；`custom` 平台也受同一张白名单约束。
 - **密钥卫生**：串流密钥只存内存、只在创建会话时出现一次；日志与错误文案统一走 `TargetUrl.redact()`（只保留 `scheme://host:port/***`）。
-- **资源**：每路 ≈ 0.5% 核 + 几 MB；空闲无进程、无线程；`idleTimeout=30s` 无画面自动收尾。
+- **资源（实测）**：2 路 1080p30 @ 4.5 Mbps 并发时，进程 CPU ≈ **11.6%**（约 5.8%/*路*）一核，
+  RSS 平稳在 ~166 MB（不随推流线性增长）；空闲基线 0.4%。无子进程，`idleTimeout=30s` 无画面自动收尾。
 - **不做录像**：需要时在浏览器侧同时 `MediaRecorder` 落本地文件（服务端零成本）。
 
 ---
@@ -205,3 +206,15 @@ node scripts/live-smoke/e2e.mjs \
 | Phase 2：canvas 直采（免「选择标签页」弹框） | **已完成** | `captureCanvasStream()` + 弹窗新增「采集方式」；无弹框、无声音；音频仍需标签页模式（浏览器唯一途径，不注入客户端脚本） |
 | 平台扩充（斗鱼/虎牙/Twitch/Kick） | **不做**（维护者决定） | 先把 B 站 / YouTube 做稳；新增平台仍只需在 `ProviderCatalog` 加一条记录 |
 | 高阶选项：WHIP/WebRTC 低延迟、组件发布到 Maven | 待做 | `publishToMavenLocal` 已可用；WHIP 需要平台支持或自建中转 |
+
+### 资源实测（2026-12-08，Windows 11 / JDK 25 / 2 vCPU 开发机）
+
+| 场景 | 进程 CPU（单核百分比） | RSS |
+|---|---|---|
+| 空闲（无推流） | 0.4% | ~145 MB |
+| 2 路 canvas 直采（无头 Edge，静态画面 ~10 kbps） | 3.3% 合计 | 145 → 147 MB |
+| **2 路 1080p30 @ 4.5 Mbps**（真实码率，总 9 Mbps） | **11.6% 合计（约 5.8%/路）** | 大致平稳 ~166 MB |
+
+> 测法：`ffmpeg -listen 1` 收流 + 预编码 FLV 按时间戳推送 + `Get-Process.CPU` 采样 20 秒。
+> 本轮据此做了一次热路径优化（`FlvTag` 改成 `data/offset/size` 视图，去掉每个 tag 的 `copyOfRange`），
+> 同一场景从 25.9% 降到 11.6%。剩余开销主要是 WebSocket/RTMP 的字节搬运与 JVM GC。

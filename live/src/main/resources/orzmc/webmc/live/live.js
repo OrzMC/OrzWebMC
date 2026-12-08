@@ -106,7 +106,7 @@
     inputAudio.disabled = canvasMode;
     if (canvasMode) inputAudio.checked = false;
     modeHint.textContent = canvasMode
-      ? '直接采集同源 iframe 里的游戏 canvas：不弹选择框、不占用屏幕共享指示器，但不包含游戏声音（浏览器不允许在无授权的情况下取标签页音频）。'
+      ? '直接采集同源 iframe 里的游戏 canvas：不弹选择框、不占用屏幕共享指示器，但不包含游戏声音；推流期间请保持该标签页在前台（切到后台浏览器会暂停渲染）。'
       : '会弹系统选择框：选当前标签页并勾选「分享音频」才有游戏声音。';
   }
 
