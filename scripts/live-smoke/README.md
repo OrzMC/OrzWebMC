@@ -63,3 +63,14 @@ cp scripts/live-smoke/fake-client-hd.html /tmp/webmc-smoke/versions/26.3-hd/clie
 期望 `ffprobe` 输出 `h264 1920x1080`。这条用例覆盖了一个真实 bug：
 `avc1.4d401f` 是 Main **3.1**（最高 720p），1080p 必须用 level 4.0（`avc1.4d4028`/`avc1.640028`），
 否则 `isConfigSupported` 恒为 false，页面只会报「不支持 H.264 编码」。
+
+## 三种采集模式
+
+| `--mode` | 视频范围 | 声音 | 备注 |
+|---|---|---|---|
+| `hybrid`（默认推荐） | 只含游戏 canvas | ✅（标签页音频） | canvas 画面 + getDisplayMedia 音轨 |
+| `canvas` | 只含游戏 canvas | ❌ | 无弹框 |
+| `tab` | 整个标签页 | ✅ | 需要浏览器授权 |
+
+`--mode tab` / `hybrid` 在无头浏览器里需要 `--auto-select-tab-capture-source-by-title`
+与 `--enable-usermedia-screen-capturing`（脚本不自动加，便于区分“浏览器没授权”和“代码有问题”）。

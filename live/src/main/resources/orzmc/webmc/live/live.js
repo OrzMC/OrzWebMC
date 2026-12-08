@@ -126,18 +126,22 @@
     if (!canTab) {
       // 非安全上下文（通常是局域网 HTTP）：浏览器不给屏幕/标签页采集，只能用 canvas。
       selectMode.value = 'canvas';
-      var tabOption = selectMode.querySelector('option[value="tab"]');
-      if (tabOption) {
-        tabOption.disabled = true;
-        tabOption.textContent = '标签页（含声音，需 HTTPS/localhost）';
-      }
+      ['tab', 'hybrid'].forEach(function (v) {
+        var option = selectMode.querySelector('option[value="' + v + '"]');
+        if (option) { option.disabled = true; option.textContent = option.textContent.replace('会弹选择框', '需 HTTPS'); }
+      });
     }
-    var canvasMode = selectMode.value === 'canvas';
+    var mode = selectMode.value;
+    var canvasMode = mode === 'canvas';
+    var hybrid = mode === 'hybrid';
     inputAudio.disabled = canvasMode;
     if (canvasMode) inputAudio.checked = false;
+    if (hybrid) inputAudio.checked = true; // 选混合模式就是要声音
     modeHint.textContent = canvasMode
       ? '直接采集同源 iframe 里的游戏 canvas：不弹选择框、不占用屏幕共享指示器，但不包含游戏声音；推流期间请保持该标签页在前台（切到后台浏览器会暂停渲染）。'
-      : '会弹系统选择框：选当前标签页并勾选「分享音频」才有游戏声音。';
+      : (hybrid
+        ? '视频只取游戏 canvas（不含工具栏/浏览器边框）；声音需要浏览器授权：弹框里选当前标签页并勾选「分享标签页音频」。'
+        : '会弹系统选择框，视频是整个标签页（含工具栏）；选当前标签页并勾选「分享标签页音频」才有声音。');
   }
 
   function setMessage(text, isError) {
@@ -386,9 +390,11 @@
     var height = parseInt(selectHeight.value, 10) || p.maxHeight;
     var fps = parseInt(selectFps.value, 10) || 30;
     var bitrate = parseInt(selectBitrate.value, 10) || 4000;
-    var canvasMode = selectMode.value === 'canvas' || !canTab;
-    // canvas 直采不包含音频：要声音只能用标签页采集（浏览器侧唯一的取音频方案）。
-    var wantAudio = canvasMode ? false : inputAudio.checked;
+    var mode = selectMode.value;
+    var canvasMode = mode === 'canvas' || !canTab;
+    var hybrid = !canvasMode && mode === 'hybrid';
+    // canvas 直采不包含音频；混合模式用画布做画面 + 标签页音轨做声音。
+    var wantAudio = canvasMode ? false : (hybrid ? true : inputAudio.checked);
     var stream = null; // 失败时要主动关掉，否则浏览器顶部会一直挂着「共享中」
 
     try {
@@ -408,6 +414,28 @@
       if (canvasMode) {
         setMessage('正在采集游戏画面…');
         stream = await captureCanvasStream(fps);
+      } else if (hybrid) {
+        // 画面：canvas（只含游戏区域）；声音：标签页音频（浏览器唯一能给到游戏声音的途径）。
+        var canvasStream = await captureCanvasStream(fps);
+        setMessage('请选择要共享音频的标签页（选当前标签页并勾选「分享标签页音频」）…');
+        var tabStream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: fps, width: { max: 1920 }, height: { max: height } },
+          audio: true,
+          preferCurrentTab: true,
+          selfBrowserSurface: 'include',
+          surfaceSwitching: 'exclude',
+          systemAudio: 'exclude'
+        });
+        var tabAudio = tabStream.getAudioTracks();
+        tabStream.getVideoTracks().forEach(function (t) { try { t.stop(); } catch (e) { } });
+        if (!tabAudio.length) {
+          setMessage('浏览器没有给到标签页音频，本次直播只推游戏画面（无声音）。', true);
+          wantAudio = false;
+          stream = canvasStream;
+        } else {
+          stream = new MediaStream([canvasStream.getVideoTracks()[0]].concat(tabAudio));
+          stream.__size = canvasStream.__size;
+        }
       } else {
         setMessage('请选择要直播的标签页（勾选「分享音频」以带上游戏声音）…');
         stream = await navigator.mediaDevices.getDisplayMedia({
@@ -512,6 +540,10 @@
     closeDialog();
 
     track.onended = function () { stop('您停止了屏幕共享'); };
+    // 混合模式下画面来自 canvas，用户停止共享时只会结束音轨，也要跟着停。
+    stream.getAudioTracks().forEach(function (t) {
+      t.onended = function () { stop('标签页音频共享已停止'); };
+    });
   }
 
   function pump(videoConfig, audioConfig, width, height, fps) {
