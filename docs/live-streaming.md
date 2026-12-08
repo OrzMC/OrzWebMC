@@ -147,9 +147,27 @@
 |---|---|---|
 | 2026-12-08 | `./gradlew test`（本机 JDK 25 + toolchain 自动下载 17） | 通过（含 36 个 `:live` 用例：AMF0/chunk/FLV/URL 白名单/假 RTMP 服务器端到端/路由鉴权/nonce 单次） |
 | 2026-12-08 | 本地 `installDist` + `WEBMC_STREAM_TOKEN=devtoken` | `/api/health` 含 `live`；`/live/api/providers` 无令牌 401、有令牌 200；`/play` 含 `id="live"` |
+| 2026-12-08 | **真实媒体端到端**（webmc → RTMP → FFmpeg 8.1 收流） | 用 `ffmpeg -listen 1 -i rtmp://127.0.0.1:19350/live/key -c copy out.flv` 当真实 RTMP 服务端，推 3 秒 H.264+AAC（236 个 FLV tag，321,907 B）：会话进入 `live`，`bytesSent` 318,354，收流文件 `ffprobe` 确认为 `h264 320x180` + `aac 48000Hz`，字节数与源 FLV 一致 |
 | 待补 | 真机 B 站 / YouTube 各 10 分钟 | 需要维护者提供串流密钥，且确认 VPS 出站 1935/443 未被限制 |
 | 待补 | 2 路 1080p30 并发 CPU/RSS | 目标：CPU <5%、RSS <200 MB |
 
 > 未做真机推流前，握手实现只覆盖 **simple handshake**（nginx-rtmp / YouTube 常用）。
 > 若某平台要求 FP9 digest 握手，会在 `RtmpClient.connectAndPublish()` 报握手失败，届时在
 > `rtmp/RtmpHandshake.kt` 补 digest 分支（约 100 行）即可，不影响其它层。
+
+### 本地复现端到端（不需要平台密钥）
+
+```bash
+# 1. 用 ffmpeg 当真实 RTMP 服务端（收流到文件）
+ffmpeg -hide_banner -loglevel warning -listen 1 \
+  -i rtmp://127.0.0.1:19350/live/testkey -c copy -y /tmp/out.flv
+
+# 2. 起 webmc（允许本地目标）
+WEBMC_STREAM_TOKEN=devtoken WEBMC_STREAM_ALLOWED_HOSTS=127.0.0.1 ./gradlew run
+
+# 3. 生成一段真实 FLV（H.264+AAC），用 WebSocket 按时间戳推进 /live/ingest/{nonce}
+#    见验收记录；最后用 ffprobe 校验 /tmp/out.flv 的 codec 与分辨率
+```
+
+这条链路已验证到「FFmpeg 的 RTMP 实现能完整接收并解出 H.264/AAC」，即协议层正确；
+剩下的变量只有平台的鉴权与网络。
