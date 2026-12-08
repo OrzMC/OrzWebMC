@@ -152,8 +152,15 @@
     var size = currentCanvasSize();
     var profile = autoProfile(size ? size.width : 1280, size ? size.height : 720, p);
     var src = size ? size.width + '×' + size.height : '未知';
+    var tip = '';
+    if (!size) {
+      tip = '（客户端还没开始渲染，开播前请等游戏进入主界面）';
+    } else if (profile.height < Math.min(p.maxHeight, 1080)) {
+      tip = '（点工具栏「全屏」或按 F11 让画面变成 1920×1080，可自动升到 '
+        + Math.min(p.maxHeight, 1080) + 'p）';
+    }
     autoSummary.textContent = '自动：' + profile.height + 'p / ' + profile.fps + ' fps / '
-      + profile.bitrateKbps + ' kbps（画面 ' + src + '，按 ' + p.name + ' 建议）';
+      + profile.bitrateKbps + ' kbps（画面 ' + src + '，按 ' + p.name + ' 建议）' + tip;
   }
 
   function refreshLimits() {
@@ -582,6 +589,7 @@
     fab.hidden = false;
     fabText.textContent = '正在连接…';
     button.classList.add('live-on');
+    if (fab) fab.title = '当前按 ' + encH + 'p / ' + bitrateUsed + ' kbps 推流；游戏全屏可自动升档';
     startButton.disabled = false;
     closeDialog();
 
