@@ -27,7 +27,7 @@ data class LiveRelayConfig(
     /** 全局分辨率/帧率/码率上限（与平台自身上限取小）。 */
     val maxHeight: Int = 1080,
     val maxFps: Int = 60,
-    val maxBitrateKbps: Int = 8000,
+    val maxBitrateKbps: Int = 9000,
     /**
      * 单个会话待发队列上限（字节）。超限不再终止会话，而是丢掉积压、等到下一个关键帧重新对齐
      * （见 LiveSession.requestResync）。8 MB ≈ 6.8 Mbps 下 9 秒的抖动容忍。
@@ -56,8 +56,10 @@ data class LiveRelayConfig(
             "*.bilivideo.com",
             "a.rtmp.youtube.com",
             "a.rtmps.youtube.com",
-            // X（Twitter）直播：ingest-a/b.twimg.com、live-api-s.twimg.com；
-            // pscp.tv 是 Periscope 时代遗留入口（老账号可能还在用）
+            // X（Twitter）直播：现行入口是 rtmps://b.live.x.com/x（地区变体 a/b.…），
+            // 下面两条是老入口（twimg / pscp.tv），留着兼容旧账号与旧文档
+            "*.live.x.com",
+            "live.x.com",
             "*.twimg.com",
             "live-api-s.twimg.com",
             "*.pscp.tv",

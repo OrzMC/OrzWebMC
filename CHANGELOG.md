@@ -58,12 +58,15 @@
 
 ## 0.2.1 — 2026-12-09
 
-**新增：X（Twitter）直播**
+**新增：X（Twitter）直播**（按 2026-12 的 Live Studio 规则）
 
-- 平台下拉里新增「X（Twitter）直播」。同一个输入框接受两种写法：
-  - 整段粘 X 给的推流地址：`rtmps://ingest-….twimg.com:443/live/<key>`（原样使用）；
-  - 只填 `<key>`：服务端拼 `rtmps://ingest-a.twimg.com:443/live/<key>`；
-  - 也接受省略 scheme 的 `ingest-….twimg.com:443/live/<key>`（自动补 `rtmps://`）。
-- X 只收 RTMPS（443），走 TLS；默认白名单已放行 `*.twimg.com` / `live-api-s.twimg.com` / `*.pscp.tv`。
-  地址主机不在这几个里时，把它加进 `WEBMC_STREAM_ALLOWED_HOSTS`。
-- 码率区间按官方建议：1080p30 4500–9000 kbps（目标 6800）。
+- 平台下拉新增「X（Twitter）直播」。X 的「编码器设置」给的是 **串流码 + `rtmps://b.live.x.com/x`** 两行，
+  所以**只把串流码填进来**即可，服务端拼成 `rtmps://b.live.x.com/x/<串流码>`；
+  也可整段粘完整地址（原样使用），或省略 scheme 粘 `b.live.x.com/x/<串流码>`（自动补 `rtmps://`）。
+- X 只接受 **RTMPS（443）**，走 TLS；默认白名单放行 `*.live.x.com`（含 a/b 地区入口）
+  与老入口 `*.twimg.com` / `live-api-s.twimg.com` / `*.pscp.tv`。
+- ⚠️ **如果你显式设置过 `WEBMC_STREAM_ALLOWED_HOSTS`，它会覆盖（而不是追加）默认白名单** ——
+  要用 X 就得把 `*.live.x.com` 也加进去，否则会报「该推流主机不在允许列表内」。
+  报错信息里已带这句提示。
+- 按 X 面板的推荐值出画：**1920×1080 / 30fps / 视频 9.0 Mbps / 音频 128 kbps**
+  （1080p30 目标码率 9000，区间 4500–9000；全局 `WEBMC_STREAM_MAX_BITRATE` 默认相应从 8000 提到 9000）。
