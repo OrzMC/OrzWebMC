@@ -176,8 +176,17 @@
   function autoProfile(srcW, srcH, p, upscale) {
     var tiers = [2160, 1440, 1080, 720, 480];
     var cap = Math.min(p.maxHeight, 1080);
-    // upscale=true：忽略源尺寸，直接按平台上限出；否则按源尺寸向下取档（不放大）
+    // upscale=true：忽略源尺寸，直接按平台上限出
     var h = upscale ? cap : Math.min(srcH || 720, cap);
+    if (!upscale) {
+      // 就近往上贴一档：1080p 屏幕的浏览器视口通常只有 1000~1040px（含窗口边框/任务栏），
+      // 严格向下取档就会永远停在 720p。源尺寸达到上一档的 80% 就按上一档推（放大 ≤20%，肉眼无感）。
+      var next = 0;
+      for (var i = 0; i < tiers.length; i++) {
+        if (tiers[i] > h && tiers[i] <= cap) next = tiers[i];
+      }
+      if (next && h / next >= 0.8) h = next;
+    }
     var tier = 480;
     for (var i = 0; i < tiers.length; i++) {
       if (tiers[i] <= h) { tier = tiers[i]; break; }
@@ -237,7 +246,8 @@
     if (canUpscale) {
       tip += up
         ? '；源只有 ' + src + '，' + cap + 'p 是放大输出，细节不会增加，只是让平台给到 ' + cap + 'p 档位'
-        : '；客户端内部分辨率固定为 ' + src + '，按源推 ' + profile.height + 'p 最清晰（想输出 ' + cap + 'p 请勾选「放大到 ' + cap + 'p」）';
+        : '；按源推 ' + profile.height + 'p 最清晰。点工具栏「全屏」让画面涨到 ~' + cap + 'p 会自动升档；'
+          + '窗口模式下想直接推 ' + cap + 'p 就勾「放大到 ' + cap + 'p」';
     }
     autoSummary.title = tip;
   }
