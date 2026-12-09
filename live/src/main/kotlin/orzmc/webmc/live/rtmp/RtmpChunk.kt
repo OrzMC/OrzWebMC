@@ -39,12 +39,16 @@ internal class RtmpChunkWriter(private val out: OutputStream) {
         offset: Int,
         size: Int,
     ) {
+        // 规范：timestamp ≥ 0xFFFFFF 时，24 位字段必须写 0xFFFFFF，真正的值放扩展字段。
+        // （旧代码写成 (ts and 0xFFFFFF) == 0xFFFFFF，几乎永远不成立 →
+        //   直播超过 4.66 小时后时间戳在 24 位里回绕到 0，平台侧表现为卡顿/断流。）
+        val extended = timestamp >= 0xFFFFFF
         writeBasicHeader(csid)
-        writeU24(timestamp and 0xFFFFFF)
+        writeU24(if (extended) 0xFFFFFF else timestamp)
         writeU24(size)
         out.write(type)
         writeLe32(streamId)
-        if ((timestamp and 0xFFFFFF) == 0xFFFFFF) writeBe32(timestamp)
+        if (extended) writeBe32(timestamp)
 
         var sent = 0
         var continuation = false
@@ -53,7 +57,12 @@ internal class RtmpChunkWriter(private val out: OutputStream) {
             return
         }
         while (sent < size) {
-            if (continuation) writeBasicHeader(csid, fmt = 3)
+            if (continuation) {
+                writeBasicHeader(csid, fmt = 3)
+                // 长直播（时间戳 ≥ 0xFFFFFF ≈ 4.66 小时）后，fmt=3 续块**必须**带上扩展时间戳，
+                // 否则接收端解析错位（整场推流在 4.6 小时后开始花屏/断流）。
+                if (extended) writeBe32(timestamp)
+            }
             val n = minOf(chunkSize, size - sent)
             out.write(data, offset + sent, n)
             sent += n
@@ -126,7 +135,17 @@ internal class RtmpChunkWriter(private val out: OutputStream) {
     companion object {
         const val CSID_CONTROL = 2
         const val CSID_COMMAND = 3
-        const val CSID_STREAM = 4
+
+        /**
+         * **音频与视频必须走不同的 chunk stream**。
+         *
+         * 同一个 csid 上混发音视频会让时间戳来回跳（视频 0/33/66… 音频 0/21/43…），
+         * 而 RTMP 的时间戳是「按 chunk stream」维护的；严格的接收端（如 X）会把它当成
+         * 失序并重新对齐，表现就是播放一顿一顿。ffmpeg/OBS 也都是音视频各用一个 csid。
+         */
+        const val CSID_AUDIO = 4
+        const val CSID_VIDEO = 6
+        const val CSID_STREAM = 6 // 兼容旧调用方（视频默认）
 
         const val TYPE_SET_CHUNK_SIZE = 1
         const val TYPE_ABORT = 2

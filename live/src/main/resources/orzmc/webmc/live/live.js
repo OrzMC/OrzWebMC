@@ -828,7 +828,8 @@
         + '（' + (live.outputFps || 0) + '/s）'
         + ' · 丢 ' + (live.framesIn ? Math.round((live.dropped || 0) * 100 / live.framesIn) : 0) + '%'
         + ' · 编码队列 ' + queue
-        + (live.chunks ? ' · ' + (live.chunkBytes / live.chunks / 1024).toFixed(1) + ' KB/帧' : ''));
+        + (live.chunks ? ' · ' + (live.chunkBytes / live.chunks / 1024).toFixed(1) + ' KB/帧' : '')
+        + (live.maxJitterUs > 3000 ? ' · 采集抖动 ' + Math.round(live.maxJitterUs / 1000) + 'ms' : ''));
       lines.push(diagPad('亮度', 8) + '源 ' + (live.srcLum == null ? '?' : live.srcLum)
         + ' · 编码 ' + (live.outLum == null ? '?' : live.outLum) + '（0 = 全黑，画面/亮度都该 > 0）');
       lines.push(diagPad('上行', 8) + '已发 ' + Math.round((live.bytes || 0) / 1024) + ' KB'
@@ -1184,6 +1185,9 @@
       avcC: null,
       asc: null,
       lastKeyTs: -1e9,
+      lastVideoTs: -1e9,      // 上一次写进 FLV 的视频时间戳（µs，网格对齐后），保证严格递增
+      maxJitterUs: 0,         // 源 PTS 相对网格的最大偏差（诊断用：越大说明采集越抖）
+      audioSamples: 0,        // 已编码音频采样数（音频 PTS 由它推导）
       stopReason: null,
       timer: 0
     };
@@ -1217,7 +1221,7 @@
       onConnectionLost('推流连接已断开');
     };
 
-    live.timer = setInterval(flush, 120);
+    live.timer = setInterval(flush, 60);
     fab.hidden = false;
     fabText.textContent = '正在连接…';
     button.classList.add('live-on');
@@ -1248,6 +1252,7 @@
     var state = live;
     var videoBase = -1;
     var audioBase = -1;
+    var frameUs = 1e6 / (fps || 30);   // 时间戳网格单位（30fps → 33333µs）
 
     /* ---- 视频编码器 ---- */
     function onVideoOutput(chunk, meta) {
@@ -1277,7 +1282,20 @@
         return;
       }
       state.noConfig = 0;
-      var ts = videoBase > 0 ? Math.max(0, Math.round((chunk.timestamp - videoBase) / 1000)) : 0;
+      /**
+       * FLV 时间戳 = 源帧 PTS 吸附到 1/fps 网格，并强制严格递增。
+       *
+       * 为什么必须做：canvas.captureStream 给的 PTS 有抖动（合成器节拍、掉帧补帧），
+       * 直接透传会让平台看到「帧间隔忽长忽短」——YouTube 有缓冲能掩盖，X 的播放器直接就一顿一顿。
+       * 吸附只消除亚帧抖动（不改变真实节奏），不会让音画越拉越远。
+       */
+      var tsUs = videoBase > 0 ? (chunk.timestamp - videoBase) : 0;
+      var grid = Math.round(tsUs / frameUs) * frameUs;
+      if (grid <= state.lastVideoTs) grid = state.lastVideoTs + frameUs;
+      var jitter = Math.abs(tsUs - grid);
+      if (jitter > (state.maxJitterUs || 0)) state.maxJitterUs = jitter;
+      state.lastVideoTs = grid;
+      var ts = Math.max(0, Math.round(grid / 1000));
       if (!state.videoSeqSent) {
         state.videoSeqSent = true;
         state.pending.push(flvTag(9, 0, concat([new Uint8Array([0x17, 0, 0, 0, 0]), state.avcC])));
@@ -1286,7 +1304,7 @@
       var key = chunk.type === 'key';
       state.pending.push(flvTag(9, ts, concat([new Uint8Array([key ? 0x17 : 0x27, 0x01, 0, 0, 0]), data])));
       state.pendingBytes += data.length;
-      if (state.pendingBytes >= 32768) flush();
+      if (state.pendingBytes >= 16384) flush();
     }
 
     function createVideoEncoder(config) {
@@ -1315,7 +1333,11 @@
           chunk.copyTo(data);
           if (hasAdts(data)) data = data.subarray(7);
           if (!state.asc) state.asc = aacAudioSpecificConfig(live && live.audioConfig);
-          var ts = audioBase > 0 ? Math.max(0, Math.round((chunk.timestamp - audioBase) / 1000)) : 0;
+          // 音频时间戳用「已编码采样数」推导，而不是采集时间戳：AAC 每帧固定 1024 采样，
+          // 算出来的 PTS 天然等距且单调，平台的 muxer 不会因为抖动去重新对齐视频。
+          state.audioSamples = (state.audioSamples || 0) + 1024;
+          var audioRate = (state.audioConfig && state.audioConfig.sampleRate) || 48000;
+          var ts = Math.round(state.audioSamples * 1000 / audioRate);
           if (!state.audioSeqSent) {
             state.audioSeqSent = true;
             state.pending.push(flvTag(8, 0, concat([new Uint8Array([0xAF, 0x00]), state.asc])));
@@ -1323,7 +1345,7 @@
           }
           state.pending.push(flvTag(8, ts, concat([new Uint8Array([0xAF, 0x01]), data])));
           state.pendingBytes += data.length;
-          if (state.pendingBytes >= 32768) flush();
+          if (state.pendingBytes >= 16384) flush();
         },
         // 音频编码出错不应该把整场直播打断：关掉音频，继续推画面。
         error: function (e) {
