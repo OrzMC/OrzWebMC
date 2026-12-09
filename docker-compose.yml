@@ -27,6 +27,10 @@ services:
       # WEBMC_LIVE_PROVIDERS: "bilibili,youtube"
       # 允许推流的主机白名单（防 SSRF，逗号分隔，支持 *.example.com）
       # WEBMC_STREAM_ALLOWED_HOSTS: "live-push.bilivideo.com,*.bilivideo.com,a.rtmp.youtube.com,a.rtmps.youtube.com"
+      # 日志目录（按天 + 10MB 滚动，保留 30 天）；7×24 长跑必须落在卷上，否则容器一重建就没现场
+      WEBMC_LOG_DIR: "/data/logs"
+      # 推流队列预算（MB，默认 8 ≈ 6.8Mbps 下 9 秒抖动容忍）
+      # WEBMC_STREAM_QUEUE_MB: "8"
       # 并发上限 / 画质上限
       # WEBMC_STREAM_MAX_SESSIONS: "2"
       # 同一来源 IP 的并发上限（默认 1；多个主播在同一 NAT 后面时调大）

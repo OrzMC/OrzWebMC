@@ -156,6 +156,7 @@ internal fun Route.liveRoutes(relay: LiveRelay) {
             }
             session.start()
             log.info("live ingest connected: id={} ip={} target={}", session.id, session.clientIp, session.redactedUrl)
+            var clientEvents = 0
 
             val ticker = launch {
                 while (isActive) {
@@ -182,6 +183,19 @@ internal fun Route.liveRoutes(relay: LiveRelay) {
                         is Frame.Binary -> session.feed(frame.data)
                         is Frame.Text -> {
                             val text = frame.readText()
+                            if (text.contains("\"log\"")) {
+                                // 浏览器把「切到后台 / 断线 / 重连第几次 / 编码器错误」这类事件报上来，
+                                // 落到服务端日志里 —— 否则推流断了一夜，事后完全没有现场。
+                                val event = jsonField(text, "event").orEmpty().take(64)
+                                val detail = jsonField(text, "detail").orEmpty().take(200)
+                                clientEvents += 1
+                                if (clientEvents <= MAX_CLIENT_EVENTS) {
+                                    log.info("live client event: id={} event={} {}", session.id, event, detail)
+                                } else if (clientEvents == MAX_CLIENT_EVENTS + 1) {
+                                    log.warn("live client event 条数超上限（{}），后续只计数不再记录", MAX_CLIENT_EVENTS)
+                                }
+                                continue
+                            }
                             if (text.contains("\"stop\"")) {
                                 // 前端会把停止原因一起发来，直接写日志，方便排查「推流不工作」。
                                 val reason = Regex("\"reason\"\\s*:\\s*\"([^\"]*)\"")
@@ -198,11 +212,17 @@ internal fun Route.liveRoutes(relay: LiveRelay) {
             } finally {
                 ticker.cancel()
                 readySignal.cancel()
+                // 注意：closeReason.await() 会一直挂到「对端」发来 close 帧。
+                // 如果这里直接 await，服务端停掉会话后 WS 不会真的关闭 → 前端察觉不到断线，自愈也就不会触发。
+                val cr = if (closeReason.isCompleted) runCatching { closeReason.await() }.getOrNull() else null
+                if (cr != null) session.noteClientClose(cr.code.toInt(), cr.message)
+                else session.noteServerClose("session ended")
+                if (cr == null) runCatching { close(CloseReason(CloseReason.Codes.NORMAL, "session ended")) }
                 if (session.state == SessionState.CONNECTING || session.state == SessionState.LIVE) {
                     session.stop("推流连接已关闭")
                 }
                 relay.sessions.remove(session)
-                log.info("live ingest closed: id={}", session.id)
+                log.info("live ingest closed: id={} | {}", session.id, session.summary())
             }
         }
     }
@@ -241,6 +261,13 @@ private suspend fun ApplicationCall.respondJson(body: String, status: HttpStatus
     response.headers.append(HttpHeaders.CacheControl, "no-store")
     respondText(body, ContentType.Application.Json, status)
 }
+
+/** 每个会话最多记录多少条客户端事件（防止刷日志）。 */
+private const val MAX_CLIENT_EVENTS = 200
+
+/** 从简单 JSON 文本里取字符串字段（客户端事件上报用；取不到返回 null）。 */
+private fun jsonField(text: String, key: String): String? =
+    Regex("\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(text)?.groupValues?.get(1)
 
 private fun StreamProvider.toDto() = ProviderDto(
     id = id,

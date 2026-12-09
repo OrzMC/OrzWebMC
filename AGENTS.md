@@ -66,6 +66,11 @@
 - **暂缓**（Phase 2，维护者决定先不做）：YouTube API 断流重开播、B 站自动开播、后台标签页保活、
   7 天 soak。做法清单在 `docs/live-streaming.md` §16.5.2，**推进前必须先问维护者**（涉及账号凭据与平台接口）。
 - 冒烟：`node scripts/live-smoke/e2e.mjs …`（出流）、`node scripts/live-smoke/resume.mjs …`（断线自愈）。
+- **日志必须可取证**（`docs/live-streaming.md` §16.6）：会话结束一定要打摘要
+  （`uptime/sent/tags/resyncs/lastTagAgo/queue/clientClose`），浏览器侧的关键事件（切后台、断线、重连）
+  要上报到服务端日志；文件日志按天+10MB 滚动（`WEBMC_LOG_DIR`）。改日志格式前先想清楚
+  「挂一晚上断了，运维能不能只靠日志定位」。
+
 
 ## 3. 自测清单（改完必跑）
 

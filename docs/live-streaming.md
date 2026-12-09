@@ -671,6 +671,72 @@ node scripts/live-smoke/resume.mjs \
 # 期望：{"ok": true, "killedSession": "...", "newSession": "...", "autoReconnect": true}
 ```
 
+## 16.6 断了之后怎么查（日志取证）
+
+> 目的：**挂一晚上，早上发现断了，也能查出是在哪一步断的。**
+> 这一节讲日志在哪、每行什么意思、常见症状对应哪一行。
+
+### 16.6.1 日志在哪
+
+| 场景 | 位置 |
+|---|---|
+| 本机 `./scripts/run-local.sh` | `webmc-data/logs/webmc.log`（按天 + 10MB 滚动，保留 30 天） |
+| Docker | `/data/logs/webmc.log`（compose 已设 `WEBMC_LOG_DIR=/data/logs`，落在卷里） |
+| 覆盖目录 | `WEBMC_LOG_DIR=/some/dir` |
+
+控制台与文件是同一份内容，文件的好处是**容器重建/终端滚屏也不会丢现场**。
+
+### 16.6.2 关键日志行
+
+```bash
+grep "live" webmc.log                        # 这一个直播会话的全部痕迹
+grep -E "client event|stopped|failed|idle timeout|重新对齐" webmc.log
+```
+
+| 日志行 | 含义 |
+|---|---|
+| `live session created: id=… targets=… ip=… urls=… 1080p30 8000kbps` | 会话建立（含钳制后的参数） |
+| `live ingest connected: id=… ip=…` | 浏览器 WebSocket 连上 |
+| `live client event: id=… event=live 1080p 6800kbps prefer-hardware mode=constant` | 浏览器上报的关键事件（见下） |
+| `live session … live: targets=…` | 平台连接成功，开始出流 |
+| 每 30 秒 `alive: 3600s 4821kbps sent=…KB resyncs=0 queue=0KB lastTagAgo=0s targets=[youtube:ok]` | 健康心跳。**看 resyncs / lastTagAgo / targets 三个数** |
+| `发送队列满…丢到下一个关键帧重新对齐（第 N 次）` | 抖动：平台收不动，跳几秒画面，直播没断 |
+| `重新对齐完成（丢 N 个 tag），从关键帧继续` | 已恢复 |
+| `目标 youtube 已断开，尝试重连…` / `重连成功（已重发序列头）` | 单个平台断开 → 服务端自愈 |
+| `idle timeout (30s 没收到画面) \| uptime=… lastTagAgo=…` | **最常见的长跑中断**：浏览器不再产帧（切后台/休眠/游戏崩了） |
+| `stopped: 原因 \| uptime=7h3m… sent=… resyncs=… lastTagAgo=… queue=… clientClose=code=1006` | 会话结束的**完整摘要**，先看这一行 |
+| `failed: 原因 \| …` | 硬失败（RTMP 建不起来等） |
+| `live ingest closed: id=… \| …clientClose=server:session ended` | 服务端主动关的；如果是 `code=1006` 则是浏览器/网络断的 |
+
+浏览器上报的事件（`client event … event=`）：
+
+| event | 说明 |
+|---|---|
+| `live` | 开始出流（含分辨率/码率/编码器/码率模式） |
+| `hidden` / `visible` | 标签页切后台/回前台（**切后台 30 秒必断**，这条能对上 idle timeout） |
+| `ws-lost` | 浏览器发现推流连接断了（断线期间会缓存，重连后补报） |
+| `reconnect-attempt` / `reconnect-ok` / `reconnect-fail` | 自动重连的每一次尝试与结果 |
+| `resync` | 服务端跳帧对齐（与上面的 warn 行对应） |
+| `stall` | 5 秒没有编码输出（游戏停止绘制/编码器异常） |
+| `track-ended` | 采集轨道被结束（用户停止共享 / iframe 重载） |
+| `stop` | 用户主动停止 |
+
+### 16.6.3 常见症状 → 先看哪一行
+
+| 症状 | 大概率原因 | 对应日志 |
+|---|---|---|
+| 早上发现早就断了，没有任何报错 | 浏览器切后台 / 电脑休眠 | `hidden` 事件 + `idle timeout … lastTagAgo=` |
+| 断了几秒又自己接上 | 网络抖动/代理掐断 | `发送队列满 … 重新对齐` + `ws-lost` + `reconnect-ok` |
+| 平台侧显示离线，但我们日志像没断 | 平台侧 timeout / 密钥问题 | `targets=[youtube:down(code=…)]` + 重连循环 |
+| 画面花了几秒又好 | 队列满跳帧 | `重新对齐完成（丢 N 个 tag）` |
+| 一直在播但画面卡住 | 编码跟不上/游戏停绘 | `alive … lastTagAgo` 变大 + `stall` 事件 + 诊断面板 `出片 0/s` |
+| 会话建不起来 | 限额/白名单/密钥 | `live session rejected: 4xx …` |
+
+### 16.6.4 现场还能在页面上看
+
+诊断面板（右上角悬浮条「诊断」）底部有 **`最近事件`**：最近 8 条浏览器侧事件带时间戳，
+断线重连时不用翻日志也能看到刚才发生了什么。
+
 ## 17. 发版清单（维护者手动触发；2026-12-09 验收通过但暂不发版）
 
 当前状态：分支 `feat/live-streaming`，PR #27，CI 绿、`mergeable`，版本号已设为 `0.2.0`。

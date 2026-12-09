@@ -97,6 +97,43 @@
   var resumeTimer = 0;
   var lastWantAudio = false;
   var wakeLock = null;
+  // 浏览器侧事件（切后台/断线/重连/编码器错误…）。一边报给服务端落日志，一边留在本地给诊断面板看。
+  var eventLog = [];
+
+  // 断线期间产生的事件先攒着，重连成功后补报（ws-lost / reconnect-attempt 这类事件必然发生在 WS 已死时）
+  var pendingReports = [];
+
+  function report(event, detail) {
+    var line = { t: Date.now(), event: event, detail: detail || '' };
+    eventLog.push(line);
+    if (eventLog.length > 80) eventLog.shift();
+    var msg = { type: 'log', event: event, detail: String(detail || '').slice(0, 180) };
+    var sent = false;
+    try {
+      if (live && live.ws && live.ws.readyState === 1) { live.ws.send(JSON.stringify(msg)); sent = true; }
+    } catch (e) { /* 上报失败不影响推流 */ }
+    if (!sent) {
+      pendingReports.push(msg);
+      if (pendingReports.length > 40) pendingReports.shift();
+    }
+    return line;
+  }
+
+  /** 重连后把断线期间攒的事件补报给服务端，让日志里能看到完整时间线。 */
+  function flushReports() {
+    if (!live || !live.ws || live.ws.readyState !== 1 || !pendingReports.length) return;
+    var batch = pendingReports;
+    pendingReports = [];
+    batch.forEach(function (msg) {
+      try { live.ws.send(JSON.stringify(msg)); } catch (e) { /* ignore */ }
+    });
+  }
+
+  function formatClock(ts) {
+    var d = new Date(ts);
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
   var forceOutputHeight = 0;    // 编码实测跟不上时，下次开播强制用这个高度
   // 排查用：?liveHeight=720 强制编码高度；?liveCodec=avc1.4d4028 强制 codec
   var urlParams = new URLSearchParams(location.search);
@@ -472,9 +509,11 @@
   document.addEventListener('visibilitychange', function () {
     if (!live) return;
     if (document.hidden) {
+      report('hidden', '标签页切到后台（游戏停止绘制，30s 无画面会中断推流）');
       setMessage('标签页已切到后台：游戏会停止绘制，30 秒内没有画面就会中断推流（长时间直播请保持窗口在前台）', true);
     } else {
       acquireWakeLock();
+      report('visible', '回到前台');
       setMessage(t('msg.live') + formatDuration((Date.now() - (live.startedAt || Date.now()))) + ' · 已恢复前台', false);
     }
   });
@@ -800,6 +839,13 @@
       lines.push(diagPad('按源应推', 10) + prof.height + 'p  ' + prof.width + '×' + prof.height
         + '  ' + prof.bitrateKbps + ' kbps  （比例 ' + (size.width / size.height).toFixed(2) + ':1）');
     }
+    if (eventLog.length) {
+      var recent = eventLog.slice(-8).map(function (e) {
+        return formatClock(e.t) + ' ' + e.event + (e.detail ? ' ' + e.detail : '');
+      });
+      lines.push(diagPad('最近事件', 10) + recent[recent.length - 1]);
+      for (var ei = recent.length - 2; ei >= 0; ei--) lines.push(diagPad('', 10) + recent[ei]);
+    }
     lines.push(diagPad('悬浮条', 10) + (document.getElementById('live-fab') && !document.getElementById('live-fab').hidden
       ? document.getElementById('live-fab-text').textContent : '隐藏'));
     lines.push(diagPad('UA', 10) + (navigator.userAgent || '').slice(0, 120));
@@ -1034,13 +1080,14 @@
       scaled: false,
       framesIn: 0,
       videoOutputs: 0,
-      lastOutputAt: 0,
       outputFps: 0,
       auto: { minKbps: auto.minKbps, maxKbps: auto.maxKbps, targetKbps: auto.bitrateKbps, fps: auto.fps },
       lastReconfigureAt: 0,
       startedAt: Date.now(),
       bytes: 0,
       dropped: 0,
+      resyncs: 0,
+      lastOutputAt: 0,
       pending: [],
       pendingBytes: 0,
       videoSeqSent: false,
@@ -1064,6 +1111,7 @@
     }
     ws.onopen = function () {
       setMessage(t('msg.connecting'));
+      flushReports();
       live.pumpTimeout = setTimeout(function () {
         if (!pumped) fail('平台连接超时（串流密钥错误或网络不通）');
       }, 20000);
@@ -1099,11 +1147,12 @@
     wantLive = true;
     resumeAttempt = 0;
     keepStream = stream;
+    report('live', encH + 'p ' + bitrateUsed + 'kbps ' + (picked.hw || '?') + ' mode=' + ((picked && picked.rateMode) || 'variable'));
     acquireWakeLock();
-    track.onended = function () { stop('您停止了屏幕共享'); };
+    track.onended = function () { report('track-ended', 'video'); stop('您停止了屏幕共享'); };
     // 混合模式下画面来自 canvas，用户停止共享时只会结束音轨，也要跟着停。
     stream.getAudioTracks().forEach(function (t) {
-      t.onended = function () { stop('标签页音频共享已停止'); };
+      t.onended = function () { report('track-ended', 'audio'); stop('标签页音频共享已停止'); };
     });
   }
 
@@ -1116,6 +1165,7 @@
     function onVideoOutput(chunk, meta) {
       state.videoOutputs = (state.videoOutputs || 0) + 1;
       var nowTs = Date.now();
+      state.lastOutputAt = nowTs;   // 卡住检测用：最后一次真的有编码输出是什么时候
       if (!state.outputWindowAt) { state.outputWindowAt = nowTs; state.outputWindowCount = 0; }
       state.outputWindowCount++;
       if (nowTs - state.outputWindowAt >= 1000) {
@@ -1155,7 +1205,7 @@
       state.decoderConfig = null;
       var enc = new VideoEncoder({
         output: onVideoOutput,
-        error: function (e) { fail('视频编码失败：' + e.message); }
+        error: function (e) { report('encoder-error', 'video: ' + e.message); fail('视频编码失败：' + e.message); }
       });
       enc.configure(config);
       state.encoders.push(enc);
@@ -1469,7 +1519,17 @@
       live.state = 'live';
       // 服务端统计的发送码率 = 平台真实收到的码率（诊断面板要看这个）
       live.measuredKbps = stats.kbps;
-      if (typeof stats.resyncs === 'number') live.resyncs = stats.resyncs;
+      if (typeof stats.resyncs === 'number' && stats.resyncs !== live.resyncs) {
+        report('resync', 'total=' + stats.resyncs + '（队列满，丢到关键帧重新对齐）');
+        live.resyncs = stats.resyncs;
+      }
+      // 卡住检测：连续 5 秒没有编码输出，说明游戏停止绘制（后台/休眠）或编码器挂了
+      if (live.state === 'live' && (live.outputFps || 0) === 0
+        && Date.now() - (live.lastOutputAt || Date.now()) > 5000
+        && Date.now() - (live.stallReportedAt || 0) > 60000) {
+        live.stallReportedAt = Date.now();
+        report('stall', '5s 无编码输出（游戏停止绘制？）');
+      }
       fabText.textContent = (live.encodeTag ? live.encodeTag + ' · ' : '') + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps';
       updateFabTitle(live.encodeTag, stats.kbps);
       // 某个平台断开时直接提示（服务端会自动重连，重连期间用户能看到原因）
@@ -1515,6 +1575,7 @@
     // 停播时把诊断浮层一起收起（它的用途就是排查推流）
     if (diagPanel) diagPanel.hidden = true;
     if (!live) return;
+    if (live) report('stop', reason || '');
     var state = live;
     live = null;
     console.warn('[webmc-live] stop:', reason || '(no reason)', 'wsState=' + (state.ws && state.ws.readyState));
@@ -1556,6 +1617,7 @@
   function onConnectionLost(reason) {
     var state = live;
     if (!state) return;
+    report('ws-lost', reason);
     if (!wantLive) { stop(reason); return; }
     keepStream = state.stream;
     lastWantAudio = !!state.audioConfig;
@@ -1583,13 +1645,16 @@
       ensureDialogOpen();
       return;
     }
+    report('reconnect-attempt', '#' + resumeAttempt);
     try {
       setMessage('正在自动重连…（第 ' + resumeAttempt + ' 次尝试）');
       var created = await createSession(lastWantAudio);
       await beginPush(created, stream, lastWantAudio);
+      report('reconnect-ok', 'session=' + created.id);
       setMessage('已自动重连，继续推流', false);
     } catch (e) {
       console.warn('[webmc-live] resume failed:', e && e.message);
+      report('reconnect-fail', errorText(e));
       resumeAttempt += 1;
       var delay = Math.min(15000, 1000 * Math.pow(2, Math.min(resumeAttempt - 1, 4)));
       setMessage('重连失败（' + errorText(e) + '），' + Math.round(delay / 1000) + ' 秒后重试', true);

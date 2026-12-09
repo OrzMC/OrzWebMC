@@ -31,6 +31,7 @@ if [ ! -x build/install/orzmc-webmc/bin/orzmc-webmc ]; then
 fi
 
 echo "[*] 启动 webmc：http://127.0.0.1:$PORT/play?version=26.3&token=$TOKEN"
+echo "[*] 日志文件：${WEBMC_LOG_DIR:-webmc-data/logs}/webmc.log（按天/10MB 滚动，保留 30 天）"
 if [ -n "${WEBMC_STREAM_ALLOWED_HOSTS:-}" ]; then
   echo "[!] 推流白名单来自环境变量 WEBMC_STREAM_ALLOWED_HOSTS=$WEBMC_STREAM_ALLOWED_HOSTS"
   case "$WEBMC_STREAM_ALLOWED_HOSTS" in
@@ -40,6 +41,7 @@ if [ -n "${WEBMC_STREAM_ALLOWED_HOSTS:-}" ]; then
 else
   echo "[*] 推流白名单：默认（B 站 + YouTube）"
 fi
+WEBMC_LOG_DIR="${WEBMC_LOG_DIR:-webmc-data/logs}" \
 WEBMC_HOST=127.0.0.1 \
 WEBMC_PORT="$PORT" \
 WEBMC_DATA_DIR="$DATA_DIR" \

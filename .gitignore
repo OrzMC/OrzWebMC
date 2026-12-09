@@ -13,3 +13,6 @@ data/versions/*
 
 # 本地客户端数据目录（78 MB ARR 客户端，绝不入库）
 webmc-data/
+
+# 日志（本地跑 ./scripts/run-local.sh 会写到 webmc-data/logs；直接运行时可能落在 ./logs）
+logs/

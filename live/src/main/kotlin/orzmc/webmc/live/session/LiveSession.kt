@@ -245,7 +245,7 @@ class LiveSession internal constructor(
         synchronized(this) {
             if (state == SessionState.STOPPED) return
             state = SessionState.STOPPED
-            log.info("live session {} stopped: {}", id, reason)
+            log.info("live session {} stopped: {} | {}", id, reason, summary())
         }
         cleanup()
     }
@@ -257,9 +257,39 @@ class LiveSession internal constructor(
             if (state == SessionState.FAILED || state == SessionState.STOPPED) return
             state = SessionState.FAILED
             error = message
-            log.warn("live session {} failed: {}", id, message)
+            log.warn("live session {} failed: {} | {}", id, message, summary())
         }
         cleanup()
+    }
+
+    /**
+     * 事后取证用的一行摘要。**退出时必须打**：跑了多久、推了多少、抖了几次、
+     * 最后一次收到画面是多久以前、队列积压多少、浏览器是怎么断开 WS 的。
+     */
+    fun summary(): String {
+        val now = System.currentTimeMillis()
+        return "uptime=" + (now - startedAt) / 1000 + "s" +
+            " sent=" + bytesSent / 1024 + "KB" +
+            " tags=" + tagCount +
+            " resyncs=" + resyncCount +
+            " fed=" + fedBytes / 1024 + "KB" +
+            " lastTagAgo=" + (now - lastTagAt) / 1000 + "s" +
+            " queue=" + queuedBytes.get() / 1024 + "KB" +
+            (closeNote?.let { " clientClose=" + it } ?: "")
+    }
+
+    /** 浏览器/代理关闭 WS 时由路由层记下来（CLOSE 帧的 code + reason）。 */
+    @Volatile
+    var closeNote: String? = null
+        private set
+
+    fun noteClientClose(code: Int?, text: String?) {
+        closeNote = "code=" + (code ?: "?") + (text?.takeIf { it.isNotBlank() }?.let { " reason=" + it } ?: "")
+    }
+
+    /** 服务端主动关闭（例如运维停会话）：与「浏览器断开」区分开，便于事后判断是谁先动的手。 */
+    fun noteServerClose(reason: String) {
+        closeNote = "server:" + reason
     }
 
     private fun cleanup() {
@@ -317,8 +347,9 @@ class LiveSession internal constructor(
                         if (t.connected) t.provider + ":ok" else t.provider + ":down(" + (t.error ?: "?") + ")"
                     }
                     log.info(
-                        "live session {} alive: {}s {}kbps sent={}KB targets=[{}]",
-                        id, st.uptimeMs / 1000, st.kbps, bytesSent / 1024, targets,
+                        "live session {} alive: {}s {}kbps sent={}KB resyncs={} queue={}KB lastTagAgo={}s targets=[{}]",
+                        id, st.uptimeMs / 1000, st.kbps, bytesSent / 1024, resyncCount,
+                        queuedBytes.get() / 1024, (System.currentTimeMillis() - lastTagAt) / 1000, targets,
                     )
                 }
                 if (state == SessionState.LIVE && System.currentTimeMillis() - lastReconnectAt > RECONNECT_BACKOFF_MS) {
@@ -336,7 +367,12 @@ class LiveSession internal constructor(
                     return
                 }
                 if (state == SessionState.LIVE && System.currentTimeMillis() - lastTagAt > config.idleTimeout.inWholeMilliseconds) {
-                    stop("长时间没有收到有效的画面数据，已自动停止")
+                    // 7×24 最常见的「早上发现断了」就是这条：浏览器切后台/休眠 → 游戏不再绘制 → 没有帧。
+                    log.warn(
+                        "live session {} idle timeout ({}s 没收到画面) | {}",
+                        id, config.idleTimeout.inWholeSeconds, summary(),
+                    )
+                    stop("长时间没有收到有效的画面数据，已自动停止（通常是标签页切到后台/电脑休眠）")
                     return
                 }
             }
