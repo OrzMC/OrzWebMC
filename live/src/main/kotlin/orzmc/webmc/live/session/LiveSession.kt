@@ -93,6 +93,13 @@ class LiveSession internal constructor(
     @Volatile
     private var lastReconnectAt: Long = 0
 
+    /** 发送卡死检测的基准（见 runWatchdog）。 */
+    @Volatile
+    private var lastSentForStall: Long = -1
+
+    @Volatile
+    private var lastSentAt: Long = System.currentTimeMillis()
+
     /** 正在「丢到下一个关键帧」。队列溢出时置位，遇到关键帧后清掉。 */
     @Volatile
     private var resync = false
@@ -347,7 +354,9 @@ class LiveSession internal constructor(
                     lastLogAt = System.currentTimeMillis()
                     val st = stats()
                     val targets = st.targets.joinToString(" ") { t ->
-                        if (t.connected) t.provider + ":ok" else t.provider + ":down(" + (t.error ?: "?") + ")"
+                        val size = (t.bytesSent / (1024 * 1024)).toString() + "MB"
+                        if (t.connected) t.provider + ":ok:" + size
+                        else t.provider + ":down(" + (t.error ?: "?") + "):" + size
                     }
                     log.info(
                         "live session {} alive: {}s {}kbps sent={}KB resyncs={} queue={}KB lastTagAgo={}s targets=[{}]",
@@ -369,6 +378,29 @@ class LiveSession internal constructor(
                     stop("收到的数据不是合法 FLV（封装不匹配），已停止")
                     return
                 }
+                // 发送卡死检测：写 socket 是阻塞的，某个平台不读数据时写会一直挂着，
+                // 而 ping 探测也走同一把写锁 → 一起挂死（双平台长跑最怕这个）。
+                // 判据：有积压 + 发送字节数 30 秒不涨 → 把连接关掉，让前端自动重连。
+                if (state == SessionState.LIVE) {
+                    val q = queuedBytes.get()
+                    if (q > 512 * 1024) {
+                        if (bytesSent != lastSentForStall) {
+                            lastSentForStall = bytesSent
+                            lastSentAt = System.currentTimeMillis()
+                        } else if (System.currentTimeMillis() - lastSentAt > SEND_STALL_MS) {
+                            log.warn(
+                                "live session {} 发送卡死（积压 {}KB，{}s 没有新增发送量）——关闭连接让前端重连 | {}",
+                                id, q / 1024, SEND_STALL_MS / 1000, summary(),
+                            )
+                            stop("发送端卡住（平台不读数据），已断开让前端重连")
+                            return
+                        }
+                    } else {
+                        lastSentAt = System.currentTimeMillis()
+                        lastSentForStall = bytesSent
+                    }
+                }
+
                 if (state == SessionState.LIVE && System.currentTimeMillis() - lastTagAt > config.idleTimeout.inWholeMilliseconds) {
                     // 7×24 最常见的「早上发现断了」就是这条：浏览器切后台/休眠 → 游戏不再绘制 → 没有帧。
                     log.warn(
@@ -518,6 +550,9 @@ class LiveSession internal constructor(
 
         /** 每 30 秒一条健康日志（kbps + 各目标状态）。 */
         const val STATUS_LOG_MS = 30_000L
+
+        /** 发送卡死判定窗口：积压 >512KB 且这么久没有任何新增发送量。 */
+        const val SEND_STALL_MS = 30_000L
 
         /** 重连退避：失败后至少等 15 秒再试。 */
         const val RECONNECT_BACKOFF_MS = 15_000L

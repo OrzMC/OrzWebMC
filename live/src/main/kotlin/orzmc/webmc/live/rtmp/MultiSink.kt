@@ -9,6 +9,8 @@ data class TargetStatus(
     val target: String,
     val connected: Boolean,
     val error: String? = null,
+    /** 这个目标累计收到/发出的字节数（双平台长跑时能分清是谁在丢）。 */
+    val bytesSent: Long = 0,
 )
 
 /**
@@ -34,12 +36,15 @@ class MultiSink(
 
         @Volatile
         var error: String? = null
+
+        /** 该目标累计写入的字节数（不含 RTMP 头部开销）。 */
+        val bytesSent = java.util.concurrent.atomic.AtomicLong()
     }
 
     private val log = LoggerFactory.getLogger(MultiSink::class.java)
 
     fun statuses(): List<TargetStatus> = entries.map {
-        TargetStatus(it.provider, it.redactedTarget, it.connected, it.error)
+        TargetStatus(it.provider, it.redactedTarget, it.connected, it.error, it.bytesSent.get())
     }
 
     fun connectedCount(): Int = entries.count { it.connected }
@@ -99,6 +104,7 @@ class MultiSink(
             if (!entry.connected) continue
             try {
                 entry.sink.sendTag(tag)
+                entry.bytesSent.addAndGet(tag.size.toLong())
             } catch (t: Throwable) {
                 entry.connected = false
                 entry.error = t.message ?: "发送失败"

@@ -93,4 +93,21 @@ class MultiSinkTest {
         val error = assertFailsWith<RtmpException> { sink.connectAndPublish() }
         assertTrue(error.message.orEmpty().contains("所有推流目标"))
     }
+
+    @Test
+    fun tracksBytesPerTarget() {
+        // 双平台长跑要能分清「是谁少收了」：每个目标单独累计字节数
+        val a = Sink()
+        val b = Sink()
+        val m = multi(a, b)
+        m.connectAndPublish()
+        repeat(3) { m.sendTag(tag(it * 10)) }
+        val statuses = m.statuses()
+        assertEquals(2, statuses.size)
+        statuses.forEach { t ->
+            assertTrue(t.bytesSent > 0, "每个目标都要有自己的字节计数")
+        }
+        // 两个目标收到的是同一份数据 → 字节数应该相等
+        assertEquals(statuses[0].bytesSent, statuses[1].bytesSent)
+    }
 }

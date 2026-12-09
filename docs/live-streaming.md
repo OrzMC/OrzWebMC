@@ -833,6 +833,23 @@ grep -E "client event|stopped|failed|idle timeout|重新对齐" webmc.log
 | `track-ended` | 采集轨道被结束（用户停止共享 / iframe 重载） |
 | `stop` | 用户主动停止 |
 
+### 16.6.2.1 双平台长跑怎么看（YouTube + X）
+
+三个新增信号专为「跑一晚之后回看」准备：
+
+| 日志行 | 含义 |
+|---|---|
+| `alive: 3600s 4821kbps sent=…KB resyncs=0 queue=0KB lastTagAgo=0s targets=[youtube:ok:412MB x:ok:398MB]` | **每个目标各自的累计字节数**（谁少收一眼看出） |
+| `live client stats: id=… in=7300 out=7298 dropped=0 kbps=4820 keyframes=31 jitter=17ms tsNudged=12` | 前端每 **60 秒**报一次编码侧统计（帧率/丢帧/关键帧/抖动），长跑能看出「从几点开始变差」 |
+| `发送卡死（积压 NKB，30s 没有新增发送量）` | 某个平台不读数据、写 socket 被堵死 → 关连接让前端自动重连（**双平台最怕这个**，一个目标卡住会拖住另一个） |
+
+判读规则（正常 vs 异常）：
+
+- `targets=[…:ok:…]` 两个都是 ok、字节数接近（同一份流，差 <2%）→ 两个平台都在正常收；
+- `resyncs` 不涨、`queue` 常 0 → 上行没压力；
+- `client stats` 里 `in ≈ out`（差 <1%）→ 客户端没有丢帧；
+- `jitter` 稳定在十几 ms 属正常（已由时间戳吸附抹平）；`tsNudged` 增长缓慢（<10%/分钟）正常。
+
 ### 16.6.3 常见症状 → 先看哪一行
 
 | 症状 | 大概率原因 | 对应日志 |
