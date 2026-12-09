@@ -924,11 +924,13 @@
       if (doc && !doc.__webmcLiveHotkeys) {
         doc.__webmcLiveHotkeys = 1;
         doc.addEventListener('keydown', previewHotkey, true);
+        doc.addEventListener('keydown', diagHotkey, true);
       }
     } catch (e) { /* 跨域就只保留顶层快捷键 */ }
   }
 
   window.addEventListener('keydown', previewHotkey, true);
+  window.addEventListener('keydown', diagHotkey, true);
   if (frame) {
     frame.addEventListener('load', attachFrameHotkeys);
     attachFrameHotkeys();
@@ -1197,6 +1199,95 @@
 
   function hasAdts(data) {
     return data.length > 7 && data[0] === 0xFF && (data[1] & 0xF0) === 0xF0;
+  }
+
+  /* ------------------------------------------- 诊断浮层（Ctrl+Alt+D） */
+
+  // 用户机器上不方便开 DevTools（一开就改变视口尺寸），所以把关键数据直接画在页面上。
+  var diagPanel = document.getElementById('live-diag');
+  var diagBody = document.getElementById('live-diag-body');
+  var diagCopy = document.getElementById('live-diag-copy');
+  var diagClose = document.getElementById('live-diag-close');
+
+  function diagPad(v, n) {
+    v = String(v);
+    while (v.length < (n || 10)) v += ' ';
+    return v;
+  }
+
+  function buildDiagText() {
+    var lines = [];
+    var size = currentCanvasSize();
+    var frame = document.querySelector(cfg.iframeSelector || '#game');
+    var doc = null;
+    try { doc = frame && (frame.contentDocument || frame.contentWindow.document); } catch (e) { }
+    var canvas = doc && doc.querySelector('canvas');
+    var rect = canvas && canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : null;
+    var settings = (live && live.stream && live.stream.getVideoTracks()[0] && live.stream.getVideoTracks()[0].getSettings)
+      ? live.stream.getVideoTracks()[0].getSettings() : null;
+    var pv = previewPanel ? {
+      hidden: previewPanel.hidden,
+      maxed: previewMaxed()
+    } : null;
+
+    lines.push(diagPad('视口', 10) + window.innerWidth + '×' + window.innerHeight
+      + '  @' + (window.devicePixelRatio || 1) + 'x'
+      + (document.fullscreenElement ? '  [全屏 ' + document.fullscreenElement.tagName.toLowerCase() + ']' : '  [非全屏]'));
+    lines.push(diagPad('屏幕', 10) + window.screen.width + '×' + window.screen.height
+      + '  可用 ' + window.screen.availWidth + '×' + window.screen.availHeight);
+    lines.push(diagPad('游戏 canvas', 10) + (canvas ? canvas.width + '×' + canvas.height : '未找到')
+      + (rect ? '  CSS ' + Math.round(rect.width) + '×' + Math.round(rect.height) : ''));
+    lines.push(diagPad('采集轨道', 10) + (settings && settings.width ? settings.width + '×' + settings.height : '—'));
+    if (live && live.videoConfig) {
+      lines.push(diagPad('实编码', 10) + live.videoConfig.width + '×' + live.videoConfig.height
+        + '  ' + live.videoConfig.codec + '  ' + Math.round((live.videoConfig.bitrate || 0) / 1000) + ' kbps');
+    } else {
+      lines.push(diagPad('实编码', 10) + '—（未开播）');
+    }
+    if (size) {
+      var p = limitsFor(selectedProviders());
+      var prof = autoProfile(size.width, size.height, p);
+      lines.push(diagPad('按源应推', 10) + prof.height + 'p  ' + prof.width + '×' + prof.height
+        + '  ' + prof.bitrateKbps + ' kbps  （比例 ' + (size.width / size.height).toFixed(2) + ':1）');
+    }
+    lines.push(diagPad('悬浮条', 10) + (document.getElementById('live-fab') && !document.getElementById('live-fab').hidden
+      ? document.getElementById('live-fab-text').textContent : '隐藏'));
+    if (pv) lines.push(diagPad('预览', 10) + (pv.hidden ? '关闭' : (pv.maxed ? '放大/全屏' : '浮窗 ' + preview.mode)));
+    lines.push(diagPad('UA', 10) + (navigator.userAgent || '').slice(0, 120));
+    return lines.join('\n');
+  }
+
+  function refreshDiag() {
+    if (!diagBody || !diagPanel || diagPanel.hidden) return;
+    diagBody.textContent = buildDiagText();
+  }
+
+  function toggleDiag() {
+    if (!diagPanel) return;
+    diagPanel.hidden = !diagPanel.hidden;
+    refreshDiag();
+  }
+
+  if (diagClose) diagClose.addEventListener('click', function () { diagPanel.hidden = true; });
+  if (diagCopy) {
+    diagCopy.addEventListener('click', function () {
+      var text = buildDiagText();
+      var done = function () { diagCopy.textContent = '已复制'; setTimeout(function () { diagCopy.textContent = '复制'; }, 1500); };
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, done);
+        else { window.prompt('复制下面的内容：', text); }
+      } catch (e) { window.prompt('复制下面的内容：', text); }
+    });
+  }
+  setInterval(refreshDiag, 1000);
+
+  /** Ctrl+Alt+D 开关诊断浮层（同时挂在顶层和游戏 iframe 上）。 */
+  function diagHotkey(e) {
+    if (e.ctrlKey && e.altKey && (e.code === 'KeyD' || e.key === 'D' || e.key === 'd')) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleDiag();
+    }
   }
 
   /* --------------------------------------------------------------- 推流 */

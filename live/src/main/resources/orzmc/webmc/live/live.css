@@ -118,3 +118,13 @@
 .live-preview.moving .live-preview-stage{cursor:grabbing}
 .live-preview-head{touch-action:none}
 .live-preview-stats{cursor:move;user-select:none;touch-action:none}
+
+/* ---- 诊断浮层（Ctrl+Alt+D）：不用开 DevTools 也能看分辨率/视口信息 ---- */
+.live-diag{position:fixed;left:12px;top:12px;z-index:60;width:min(460px,calc(100vw - 24px));border:1px solid #3a3f52;border-radius:12px;background:rgba(8,10,16,.96);color:#e5e7eb;box-shadow:0 20px 60px rgba(0,0,0,.6);font:12px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+.live-diag[hidden]{display:none}
+.live-diag-head{display:flex;align-items:center;gap:8px;padding:7px 8px 7px 11px;border-bottom:1px solid #242836;color:#c4b5fd;font-weight:600;font-size:11px}
+.live-diag-head span{flex:1}
+.live-diag-head button{height:22px;padding:0 8px;border:1px solid #3a3f52;border-radius:6px;background:#191d29;color:#d7dae2;font:inherit;font-size:11px;cursor:pointer}
+.live-diag-head button:hover{background:#242a3a;color:#fff}
+.live-diag pre{margin:0;padding:9px 11px 11px;font:11px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;color:#cfd6e4;white-space:pre-wrap;word-break:break-word;max-height:60vh;overflow:auto}
+.live-diag .k{color:#8b93a5}

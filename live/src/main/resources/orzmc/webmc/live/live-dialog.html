@@ -61,6 +61,14 @@
   <div class="live-preview-stage"><canvas id="live-preview-canvas" width="480" height="270"></canvas></div>
   <div id="live-preview-stats" class="live-preview-stats">—</div>
 </div>
+<div id="live-diag" class="live-diag" hidden>
+  <header class="live-diag-head">
+    <span>直播诊断（Ctrl+Alt+D 开关）</span>
+    <button type="button" id="live-diag-copy" title="复制到剪贴板">复制</button>
+    <button type="button" id="live-diag-close" title="关闭">×</button>
+  </header>
+  <pre id="live-diag-body">—</pre>
+</div>
 <div id="live-fab" class="live-fab" hidden>
   <span class="live-dot" aria-hidden="true"></span>
   <span id="live-fab-text">直播中</span>
