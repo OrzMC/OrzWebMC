@@ -760,6 +760,48 @@ grep -E "client event|stopped|failed|idle timeout|重新对齐" webmc.log
 诊断面板（右上角悬浮条「诊断」）底部有 **`最近事件`**：最近 8 条浏览器侧事件带时间戳，
 断线重连时不用翻日志也能看到刚才发生了什么。
 
+## 16.7 长期运行的资源上限（每一项都封顶，不会越跑越吃）
+
+> 目标：**跑 7 天和跑 7 分钟的占用应该差不多**。
+> 下面每一条都写清「会怎么长 / 现在的上界 / 谁守着」，改动时别把上界拆掉。
+
+| 资源 | 会怎么无限长 | 现在的上界 | 守护 |
+|---|---|---|---|
+| 服务端会话表 `sessions` | 建了会话但不连 WS（用户取消共享/关页面） | nonce TTL 60s，每 15s `sweepExpired()` 回收 | `SessionManagerChurnTest` |
+| 同 IP 推流计数 `perIp` | 反复开/停，计数只加不减 → 名额被永久占满 | `remove()` 减到 0 即删 entry | `SessionManagerChurnTest`（40 轮仍能建） |
+| 服务端待发队列 | 平台收不动 | `queueBytes` 8MB（`WEBMC_STREAM_QUEUE_MB`），满了跳关键帧 | `LiveSessionResyncTest` |
+| FLV 解析缓冲 | 来一个大分片把缓冲撑大且不还 | 解析干净后缩回 64KB | 代码注释 |
+| RTMP socket / 读线程 | 重连失败 → 半连接没人关（**最凶的一个**） | `connectAndPublish` 失败即 `close()`；`connect()` 之前就把 socket 挂到字段上 | 实测：60 次连死端口后线程数不变、无 `sink-*` 残留 |
+| 重连频率 | 平台挂一整夜 → 每 15 秒一次 | 指数退避 15s→30s→60s→120s 封顶，成功即复位 | — |
+| 服务端线程 | 每会话 2 个（worker + watchdog） | 会话结束 `interrupt`；实测结束后 0 个 `live-*` | 实测 |
+| 日志文件 | 长跑一直写 | 单文件 10MB、保留 14 天、**总量硬顶 100MB**（`WEBMC_LOG_TOTAL`） | `LoggingRotationTest` |
+| docker stdout 日志 | `json-file` 默认无上限 | `max-size: 10m` × `max-file: 3` | compose |
+| 浏览器定时器 | 每次（重）连都 `setInterval(tick, 3000)` | `detachLive()` 里 `clearInterval` | 代码注释 |
+| 浏览器事件缓冲 | 断线时事件排队 | `eventLog` 80 条 / `pendingReports` 40 条 | — |
+| 浏览器采集轨道 | 重连永远失败 → 画布一直采着 | 连续 20 次（≈20 分钟）失败就放弃并释放轨道 | `reconnect-giveup` 事件 |
+| 磁盘 patch 缓存 | 每个版本一份 ~78MB 的注入后客户端 | 文件名含版本+mtime+size，数量 = 版本数 | — |
+
+### 16.7.1 为什么不做「会话最长时长」
+
+平台侧本来就限制单场时长（YouTube 12 小时等），我们这一层再加一道会让「正好在 12 小时边界」的
+直播莫名断掉。**会话不限时长**是有意的；真正的兜底是上面那些上界 + 空闲超时（30s 无画面才停）。
+
+### 16.7.2 自检：跑一段之后怎么看有没有异常增长
+
+```bash
+# 1) 线程数（每次会话 2 个；结束后应回落到基线）
+jcmd $(jps -l | grep orzmc.webmc.MainKt | awk '{print $1}') Thread.print | grep -c '^"'
+
+# 2) 只剩「不该有」的线程前缀
+jcmd <pid> Thread.print | grep -E '^"(live-|sink-|reconnect-)' 
+
+# 3) 会话表是否清空
+curl -s -H 'X-Live-Token: <token>' http://127.0.0.1:8300/api/health
+
+# 4) 日志目录占用（应稳定在 <100MB）
+du -sh webmc-data/logs
+```
+
 ## 17. 发版清单（维护者手动触发；2026-12-09 验收通过但暂不发版）
 
 当前状态：分支 `feat/live-streaming`，PR #27，CI 绿、`mergeable`，版本号已设为 `0.2.0`。

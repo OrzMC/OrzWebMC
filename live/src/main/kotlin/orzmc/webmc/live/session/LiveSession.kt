@@ -352,7 +352,7 @@ class LiveSession internal constructor(
                         queuedBytes.get() / 1024, (System.currentTimeMillis() - lastTagAt) / 1000, targets,
                     )
                 }
-                if (state == SessionState.LIVE && System.currentTimeMillis() - lastReconnectAt > RECONNECT_BACKOFF_MS) {
+                if (state == SessionState.LIVE && System.currentTimeMillis() - lastReconnectAt > reconnectBackoffMs()) {
                     val multi = client as? MultiSink
                     val down = multi?.downIndexes() ?: emptyList()
                     // 所有目标都断开时同样要重连（7×24 不能因为一次全掉就躺平）
@@ -397,19 +397,33 @@ class LiveSession internal constructor(
         }
     }
 
+    /** 每个目标的重连失败次数：用来指数退避，避免「平台挂了 7 天 → 我们每 15 秒造一个线程/连接」。 */
+    private val reconnectFailures = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+
     private fun reconnect(multi: MultiSink, index: Int) {
         val target = targets.getOrNull(index) ?: return
         val provider = providers.getOrElse(index) { providers.first() }
+        val attempt = reconnectFailures.merge(index, 1, Int::plus) ?: 1
+        val sink = RtmpClient(target, config.connectTimeout)
         try {
-            log.warn("live session {} 目标 {} 已断开，尝试重连…", id, provider.id)
-            val sink = RtmpClient(target, config.connectTimeout)
+            log.warn("live session {} 目标 {} 已断开，尝试第 {} 次重连…", id, provider.id, attempt)
             sink.connectAndPublish()
             multi.replace(index, sink)
             resendSequenceTags(sink)
+            reconnectFailures.remove(index)
             log.info("live session {} 目标 {} 重连成功（已重发序列头）", id, provider.id)
         } catch (e: Exception) {
-            log.warn("live session {} 目标 {} 重连失败：{}", id, provider.id, e.message)
+            // 失败必须自己关：RtmpClient 内部也会关，这里是第二道保险（别指望单点）
+            runCatching { sink.close() }
+            log.warn("live session {} 目标 {} 重连失败（第 {} 次）：{}", id, provider.id, attempt, e.message)
         }
+    }
+
+    /** 重连退避：15s → 30s → 60s → 封顶 120s（成功一次就复位）。 */
+    private fun reconnectBackoffMs(): Long {
+        val worst = reconnectFailures.values.maxOrNull() ?: 0
+        val base = RECONNECT_BACKOFF_MS shl minOf(worst, 3)
+        return base.coerceAtMost(120_000L)
     }
 
     private fun defaultSink(): StreamSink = MultiSink(

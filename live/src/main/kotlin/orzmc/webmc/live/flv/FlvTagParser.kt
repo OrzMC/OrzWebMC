@@ -8,7 +8,7 @@ package orzmc.webmc.live.flv
  */
 class FlvTagParser(private val onTag: (FlvTag) -> Unit) {
 
-    private var buf = ByteArray(64 * 1024)
+    private var buf = ByteArray(INITIAL_CAPACITY)
     private var size = 0
     private var headerSkipped = false
 
@@ -24,7 +24,7 @@ class FlvTagParser(private val onTag: (FlvTag) -> Unit) {
     fun reset() {
         size = 0
         headerSkipped = false
-        buf = ByteArray(64 * 1024)
+        buf = ByteArray(INITIAL_CAPACITY)
     }
 
     private fun parse() {
@@ -51,7 +51,14 @@ class FlvTagParser(private val onTag: (FlvTag) -> Unit) {
             val remain = size - pos
             System.arraycopy(buf, pos, buf, 0, remain)
             size = remain
+            // 来过一个大分片会把缓冲撑大且再也不缩（长跑里每个会话常驻几十 MB）。
+            // 解析干净后主动缩回初始大小。
+            if (size == 0 && buf.size > INITIAL_CAPACITY) buf = ByteArray(INITIAL_CAPACITY)
         }
+    }
+
+    private companion object {
+        const val INITIAL_CAPACITY = 64 * 1024
     }
 
     private fun ensure(capacity: Int) {

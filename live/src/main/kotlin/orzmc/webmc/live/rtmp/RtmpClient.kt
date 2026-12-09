@@ -56,8 +56,24 @@ class RtmpClient(
         private set
 
     /** 完成握手并把推流流（publish）建立起来；失败抛 [RtmpException]。 */
+    /**
+     * 连接并发布。**失败时必须关掉半成品连接**：7×24 里目标会反复重连，
+     * 每次失败漏一个 socket + 一个读线程，几天下来就是 fd/线程耗尽。
+     */
     override fun connectAndPublish() {
+        try {
+            connectAndPublish0()
+        } catch (t: Throwable) {
+            runCatching { close() }
+            throw t
+        }
+    }
+
+    private fun connectAndPublish0() {
         val sock = Socket()
+        // 先挂到字段上：connect 之前就可能抛（端口不通/被防火墙丢包），
+        // 只有先赋值，close() 才能把它关掉。
+        socket = sock
         sock.tcpNoDelay = true
         sock.connect(InetSocketAddress(target.host, target.port), connectTimeout.inWholeMilliseconds.toInt())
         val active: Socket = if (target.tls) {

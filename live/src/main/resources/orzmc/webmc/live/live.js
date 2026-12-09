@@ -1466,7 +1466,7 @@
       if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(onFrame);
     }
 
-    setInterval(tick, 3000);
+    state.tickTimer = setInterval(tick, 3000);
 
     /* ---- 声音 ---- */
     if (audioEncoder) {
@@ -1601,6 +1601,7 @@
     if (!state) return;
     state.detaching = true;
     clearInterval(state.timer);
+    if (state.tickTimer) { clearInterval(state.tickTimer); state.tickTimer = 0; }
     if (state.pumpTimeout) clearTimeout(state.pumpTimeout);
     state.encoders.forEach(function (encoder) {
       try { encoder.flush(); } catch (e) { /* ignore */ }
@@ -1635,6 +1636,15 @@
 
   async function resumeOnce() {
     if (!wantLive) return;
+    if (resumeAttempt > 20) {
+      // 重试 20 次大约 20 分钟都接不上：别再让采集轨道挂着采（那才是真正的资源占用）
+      report('reconnect-giveup', '连续 ' + resumeAttempt + ' 次失败');
+      wantLive = false;
+      keepStream = null;
+      setMessage('连续重连失败，已停止推流并释放画面采集。请检查网络/密钥后重新开播', true);
+      ensureDialogOpen();
+      return;
+    }
     var stream = keepStream;
     var videoTrack = stream && stream.getVideoTracks()[0];
     if (!stream || !videoTrack || videoTrack.readyState !== 'live') {
