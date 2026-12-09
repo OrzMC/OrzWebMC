@@ -1,7 +1,7 @@
 # 直播推流（`/play` 工具栏「直播」）
 
 > **状态**：可用（2026-12-08，`webmc 0.2.0`）。服务端零转码；浏览器侧 WebCodecs 硬编 + FLV 封装。
-> **定位**：把正在玩的 Eaglercraft 网页客户端推到 **B 站 / YouTube** 直播，算力留给客户端，服务端只搬字节。
+> **定位**：把正在玩的 Eaglercraft 网页客户端推到 **B 站 / YouTube / X（Twitter）** 直播，算力留给客户端，服务端只搬字节。
 > **最后更新**：2026-12-08
 
 ---
@@ -89,19 +89,19 @@
 
 ## 5. 平台配置
 
-### 5.0 凭据怎么拿（B 站 / YouTube）
+### 5.0 凭据怎么拿（B 站 / YouTube / X）
 
-两家的「串流密钥」都是**一次性的开播凭据**：不要 commit、不要贴进 issue；webmc 只在内存里用一次，不落盘、不写日志。
+各家的「串流密钥」都是**一次性的开播凭据**：不要 commit、不要贴进 issue；webmc 只在内存里用一次，不落盘、不写日志。
 
-| | B 站 | YouTube |
-|---|---|---|
-| 入口 | <https://link.bilibili.com/p/center/index#/my-room/start-live>（直播中心 → 我的直播间 → 开播设置） | YouTube Studio → 右上角「创建」→「开始直播」→ 右侧「串流」 |
-| 前置条件 | 账号实名认证 + 开通直播（手机绑定）；无需粉丝量 | 频道开启直播功能（通常需 **24 小时**冷却 + 手机验证）；无封禁记录 |
-| 需要的字段 | 「推流地址」+「串流密钥」——**只把串流密钥**填进 webmc（形如 `?streamname=live_xxx&key=yyy&schedule=rtmp&pflag=1`） | 「串流密钥」（Stream key，一长串字母数字） |
-| 服务端拼成的地址 | `rtmp://live-push.bilivideo.com/live-bvc/<你的密钥>` | `rtmps://a.rtmps.youtube.com/live2/<你的密钥>` |
-| 有效期 | 每次在开播设置里保存/重开播会变；关播后旧密钥可能失效 | 长期有效直到在 Studio 里「重置」 |
-| 画质上限 | 1080p **30fps**，码率 ≤ 8000 kbps（建议 4000–6000） | 1080p30/60，建议 ≤ 9000 kbps |
-| 协议 | 只收 RTMP（不支持 RTMPS） | 优先 RTMPS（443），也接受 RTMP |
+| | B 站 | YouTube | X（Twitter） |
+|---|---|---|---|
+| 入口 | <https://link.bilibili.com/p/center/index#/my-room/start-live>（直播中心 → 我的直播间 → 开播设置） | YouTube Studio → 右上角「创建」→「开始直播」→ 右侧「串流」 | X 的直播后台（Live Producer / Media Studio）→ 串流设置 |
+| 前置条件 | 账号实名认证 + 开通直播（手机绑定）；无需粉丝量 | 频道开启直播功能（通常需 **24 小时**冷却 + 手机验证）；无封禁记录 | 账号已开通直播权限（部分账号需申请；企业号通常可用） |
+| 需要的字段 | 「推流地址」+「串流密钥」——**只把串流密钥**填进 webmc（形如 `?streamname=live_xxx&key=yyy&schedule=rtmp&pflag=1`） | 「串流密钥」（Stream key，一长串字母数字） | **「推流地址」+「串流密钥」两种都可以**：整段粘 `rtmps://ingest-….twimg.com:443/live/<key>`，或只填 `<key>`（服务端自动拼默认地址） |
+| 服务端拼成的地址 | `rtmp://live-push.bilivideo.com/live-bvc/<你的密钥>` | `rtmps://a.rtmps.youtube.com/live2/<你的密钥>` | 原样使用你粘的地址；只填 key 时拼 `rtmps://ingest-a.twimg.com:443/live/<key>` |
+| 有效期 | 每次在开播设置里保存/重开播会变；关播后旧密钥可能失效 | 长期有效直到在 Studio 里「重置」 | 每次创建直播会变（X 的 key 跟着这场直播走） |
+| 画质上限 | 1080p **30fps**，码率 ≤ 8000 kbps（建议 4000–6000） | 1080p30/60，建议 ≤ 9000 kbps | 1080p30/60，建议 ≤ 9000 kbps |
+| 协议 | 只收 RTMP（不支持 RTMPS） | 优先 RTMPS（443），也接受 RTMP | **只收 RTMPS（443）** |
 
 如果 B 站给你的推流地址主机不是 `live-push.bilivideo.com`（带地域前缀等），改用「自定义 RTMP」整段粘完整地址，
 并把该主机加进 `WEBMC_STREAM_ALLOWED_HOSTS`。
@@ -111,6 +111,10 @@ B 站补充：拿密钥后要**在直播中心点「开始直播」**（分区/�
 
 YouTube 补充：创建直播时选「串流」而不是「网络摄像头」；「直播设置」里能看到延迟选项（低延迟 ≈ 几秒）。
 推流开始后 Studio 顶部会显示「已连接」，10–30 秒后进入 `LIVE`。
+
+X 补充：X 的入口只给 RTMPS，所以 webmc 走 TLS 到 443。若你拿到的地址主机不在默认白名单里
+（`*.twimg.com` / `live-api-s.twimg.com` / `*.pscp.tv`），把主机加进 `WEBMC_STREAM_ALLOWED_HOSTS`
+（或改用「自定义 RTMP」整段粘地址 + 白名单）。开播后 X 的直播页一般 10–20 秒出画面。
 
 ### 5.1 B 站
 
@@ -176,8 +180,8 @@ YouTube 官方建议码率（Studio 会实时提示“目标值”）：
 |---|---|---|
 | `WEBMC_LIVE_ENABLED` | auto | `auto`（有令牌才开）/ `1` / `0` |
 | `WEBMC_STREAM_TOKEN` | 空 | 推流控制令牌；不配则复用 `WEBMC_ACCESS_TOKEN`；都没有 = 功能关闭 |
-| `WEBMC_LIVE_PROVIDERS` | 全部 | `bilibili,youtube,custom` 子集 |
-| `WEBMC_STREAM_ALLOWED_HOSTS` | B 站 + YouTube | 目标主机白名单（防 SSRF），支持 `*.example.com` |
+| `WEBMC_LIVE_PROVIDERS` | 全部 | `bilibili,youtube,x,custom` 子集 |
+| `WEBMC_STREAM_ALLOWED_HOSTS` | B 站 + YouTube + X | 目标主机白名单（防 SSRF），支持 `*.example.com` |
 | `WEBMC_STREAM_MAX_SESSIONS` | `2` | 同时推流路数 |
 | `WEBMC_STREAM_MAX_HEIGHT` | `1080` | 分辨率上限 |
 | `WEBMC_STREAM_MAX_BITRATE` | `8000` | 码率上限（kbps） |
@@ -332,7 +336,7 @@ ffplay -autoexit /tmp/audio-check.flv
 | 服务端录像落 `/data/recordings` | **不做** | 磁盘与清理策略未定，且平台侧本来就有回放；需要录制时在浏览器侧同时 `MediaRecorder` 落本地文件，服务端零成本（backlog） |
 | 服务端转码兜底 | **不做** | 与「算力在客户端」冲突；太老的浏览器直接提示换 Chrome/Edge |
 | Phase 2：canvas 直采（画面固定走 canvas） | **已完成** | `captureCanvasStream()`；音频是可选项（勾「带上游戏声音」才弹选择框）。整页/标签页视频模式已移除（2026-12-09 简化） |
-| 平台扩充（斗鱼/虎牙/Twitch/Kick） | **不做**（维护者决定） | 先把 B 站 / YouTube 做稳；新增平台仍只需在 `ProviderCatalog` 加一条记录 |
+| 平台扩充（斗鱼/虎牙/Twitch/Kick） | **不做**（维护者决定） | 先把 B 站 / YouTube / X 做稳；新增平台仍只需在 `ProviderCatalog` 加一条记录 |
 | **Phase 2：平台侧 7×24 保活**（YouTube API 重开播 / B 站自动开播 / 后台标签页保活 / 7 天 soak） | **暂缓（2026-12-09，维护者决定）** | Phase 1 自愈已让网络抖动不断播；这部分要凭据、要碰平台接口，风险高于收益。清单与做法见 §16.5.2，需要时照单推进 |
 | 高阶选项：WHIP/WebRTC 低延迟、组件发布到 Maven | 待做 | `publishToMavenLocal` 已可用；WHIP 需要平台支持或自建中转 |
 
@@ -587,7 +591,7 @@ navigator.keyboard.lock(['Escape']);   // 只锁 Esc，其它键照旧给浏览�
 
 ## 16. 多平台同播（服务端扇出）
 
-一条流同时推到 **B 站 + YouTube**：客户端**只采集/编码一次、只发一条 WebSocket**，
+一条流同时推到 **B 站 + YouTube（+ X）**：客户端**只采集/编码一次、只发一条 WebSocket**，
 服务端为每个平台各开一条 RTMP，把同一份 FLV tag 复制过去。
 
 | 位置 | 行为 |

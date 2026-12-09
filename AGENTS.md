@@ -27,7 +27,10 @@
 4. **对外 API 保持最小**：`LiveRelay(config)`、`install(app)`、`renderStyles/renderButtonHtml/renderDialogHtml/renderScript/renderAssetLinks`、
    `asset(name)`、`clientConfigJson()`、`status()`、`close()`。
    新增公共成员前先问：这是「组件能力」还是「webmc 专有逻辑」？专有的留在宿主（如 `PlayPage`）。
-5. **前端资源必须能独立加载**：`GET /live/assets/{live.js,live.css,live-dialog.html,live-button.html,config.js,config.json}`
+5. **新增平台要一次改四处**：`ProviderCatalog.builtin()` 加一条 → `LiveRelayConfig.DEFAULT_ALLOWED_HOSTS`
+   放行它的推流主机（否则开箱即用会被 SSRF 白名单挡掉）→ 前端 `BITRATE_RANGES` 补码率区间 →
+   `docs/live-streaming.md` 补「凭据怎么拿」。当前平台：B 站 / YouTube / X（Twitter）/ 自定义。
+6. **前端资源必须能独立加载**：`GET /live/assets/{live.js,live.css,live-dialog.html,live-button.html,config.js,config.json}`
    常驻可用（未启用时 404）。新增前端文件要同时改四处：
    `LiveRelay.asset()` 白名单 → `BoundaryTest` 的资源清单 → `live/HOST-INTEGRATION.md` → `docs/live-streaming.md`。
 

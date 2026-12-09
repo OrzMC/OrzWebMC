@@ -79,7 +79,7 @@ https://webclient.example.com/play?version=26.3&server=wss%3A%2F%2Fyour-host%3A4
   官方可用版本：`1.8.8`（47）、`1.12.2`（340）、`26.2`（776）、`26.3`（777）。
   1.8.8/1.12.2 的 `meta.json` 必须写 `"inject": "joinServer"`（否则深链不会自动连服）。
 
-### 直播（可选，B 站 / YouTube）
+### 直播（可选，B 站 / YouTube / X）
 
 `/play` 工具栏最右侧有「直播」按钮：选平台、粘贴串流密钥即可把当前游戏画面推出去。
 **算力在浏览器**（WebCodecs 编 H.264/AAC），服务端只做 `FLV tag → RTMP 消息` 的字节泵，
@@ -93,7 +93,9 @@ WEBMC_STREAM_TOKEN=change-me docker compose up -d
 
 1. B 站：直播中心 → 开播设置，复制「串流密钥」（以 `?streamname=` 开头）；
 2. YouTube：Studio → 创建 → 开始直播，在「串流」面板复制「串流密钥」；
-3. `/play` → 「直播」→ 选平台 → 粘密钥 → 开始：
+3. X（Twitter）：直播后台复制「串流地址 + 串流密钥」，两种都能直接粘：
+   完整地址 `rtmps://ingest-….twimg.com:443/live/<key>` 原样用，只填 `<key>` 则自动拼默认地址；
+4. `/play` → 「直播」→ 选平台 → 粘密钥 → 开始：
    - 画面**永远是游戏 canvas**（同源 iframe 里已有的 canvas，不注入脚本）；工具栏/浏览器边框不会入镜；
    - 声音默认开：勾着「带上游戏声音」时浏览器会弹一次选择框（选当前标签页 + 勾「分享标签页音频」），
      关掉就是纯画面、无弹框。

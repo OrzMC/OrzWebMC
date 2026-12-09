@@ -164,8 +164,8 @@ WebMC.reload()
 | `WEBMC_PUBLIC_BASE_URL` | 空 | API 返回绝对 play/embed URL 时使用 |
 | `WEBMC_LIVE_ENABLED` | `auto` | 直播总开关：`auto`（有令牌才开）/ `1` / `0` |
 | `WEBMC_STREAM_TOKEN` | 空 | 推流令牌（不配则复用 `WEBMC_ACCESS_TOKEN`；都没有 = 直播关闭） |
-| `WEBMC_LIVE_PROVIDERS` | 全部 | `bilibili,youtube,custom` 子集 |
-| `WEBMC_STREAM_ALLOWED_HOSTS` | B 站 + YouTube | 推流目标主机白名单（防 SSRF） |
+| `WEBMC_LIVE_PROVIDERS` | 全部 | `bilibili,youtube,x,custom` 子集 |
+| `WEBMC_STREAM_ALLOWED_HOSTS` | B 站 + YouTube + X | 推流目标主机白名单（防 SSRF） |
 | `WEBMC_STREAM_MAX_SESSIONS` | `2` | 并发推流上限 |
 | `WEBMC_STREAM_MAX_HEIGHT` / `_MAX_BITRATE` | `1080` / `8000` | 画质上限 |
 
