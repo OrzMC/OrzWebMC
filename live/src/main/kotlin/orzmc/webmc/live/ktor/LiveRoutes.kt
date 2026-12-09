@@ -59,7 +59,9 @@ internal fun Route.liveRoutes(relay: LiveRelay) {
                 call.respondText("not found", ContentType.Text.Plain, HttpStatusCode.NotFound)
                 return@get
             }
-            call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=300")
+            // 必须每次回源校验：这些资源随服务端一起升级，缓存 5 分钟会让「刷新了还是旧代码」。
+            // 文件很小（80 KB 左右），本地回源代价可以忽略。
+            call.response.headers.append(HttpHeaders.CacheControl, "no-cache")
             call.respondText(asset.first, ContentType.parse(asset.second))
         }
 
@@ -173,6 +175,11 @@ internal fun Route.liveRoutes(relay: LiveRelay) {
             }
             session.start()
             log.info("live ingest connected: id={} ip={} target={}", session.id, session.clientIp, session.redactedUrl)
+            // 第一帧就把服务端构建号发过去：旧页面据它判断「我加载的前端已过时」。
+            // 老前端不认识 type=build，会安全忽略。
+            runCatching {
+                send(Frame.Text(json.encodeToString(BuildMessage.serializer(), BuildMessage(build = relay.buildId))))
+            }
             var clientEvents = 0
 
             val ticker = launch {
@@ -447,6 +454,9 @@ private fun orzmc.webmc.live.session.SessionStats.toDto() = SessionStatsDto(
 
 @Serializable
 internal data class StoppedResponse(val stopped: Boolean)
+
+@Serializable
+internal data class BuildMessage(val type: String = "build", val build: String)
 
 @Serializable
 internal data class StatsMessage(
