@@ -152,28 +152,24 @@
    * 自动档位：按「当前画面尺寸」+「平台建议」决定分辨率/帧率/码率，用户不用选。
    * tier 向下取标准档（2160/1440/1080/720/480），帧率只给 30（60fps 需两倍码率与编码能力）。
    */
+  /**
+   * 档位固定 1080p（主流平台都按 1080p 给画质档位）：
+   * - 源比 1080 小（窗口模式）→ 等比放大到 1080p（细节不会增加，但平台能给到 1080 档）；
+   * - 源比 1080 大 → 等比缩小，宽度封顶 1920；
+   * - 唯一例外：浏览器没有 1080p 硬件编码器时，beginPush() 退回 720p 保证不卡。
+   */
   function autoProfile(srcW, srcH, p) {
-    var tiers = [2160, 1440, 1080, 720, 480];
-    var cap = Math.min(p.maxHeight, 1080);
-    var h = Math.min(srcH || 720, cap);
-    // 就近往上贴一档：1080p 屏幕的浏览器视口通常只有 1000~1040px（含标签栏/任务栏），
-    // 严格向下取档就会永远停在 720p。源尺寸达到上一档的 80% 就按上一档推（放大 ≤20%，肉眼无感）。
-    var next = 0;
-    for (var i = 0; i < tiers.length; i++) {
-      if (tiers[i] > h && tiers[i] <= cap) next = tiers[i];
-    }
-    if (next && h / next >= 0.8) h = next;
-    var tier = 480;
-    for (var i = 0; i < tiers.length; i++) {
-      if (tiers[i] <= h) { tier = tiers[i]; break; }
-    }
-    var w = Math.round((srcW || 1280) * tier / (srcH || 720) / 2) * 2;
+    var tier = Math.min(p.maxHeight, 1080);
+    var sw = srcW || 1280;
+    var sh = srcH || 720;
+    var w = Math.round(sw * tier / sh / 2) * 2;
     if (w > 1920) w = 1920;
+    if (w < 2) w = 2;
     var fps = 30;
     var range = recommendedRange(p, tier, fps);
     var target = recommendedBitrate(tier, fps, p.maxBitrateKbps);
     var bitrate = Math.max(range[0], Math.min(target, range[1]));
-    return { width: Math.max(2, w), height: tier, fps: fps, bitrateKbps: bitrate, minKbps: range[0], maxKbps: range[1] };
+    return { width: w, height: tier, fps: fps, bitrateKbps: bitrate, minKbps: range[0], maxKbps: range[1] };
   }
 
   /** 读取当前游戏 canvas 尺寸（拿不到就给 0）。 */
@@ -198,12 +194,15 @@
     var src = size ? size.width + '×' + size.height : '等待客户端渲染';
     var aspect = size && size.height ? size.width / size.height : 0;
     var offRatio = aspect > 0 && Math.abs(aspect - 16 / 9) / (16 / 9) > 0.08;
+    var upscaled = !!size && srcH < profile.height - 8;
     autoSummary.textContent = profile.height + 'p · ' + profile.fps + 'fps · '
       + (profile.bitrateKbps / 1000).toFixed(1) + ' Mbps · 画面 ' + src
+      + (upscaled ? ' → ' + profile.width + '×' + profile.height : '')
       + (offRatio ? '（比例 ' + aspect.toFixed(2) + ':1）' : '');
-    var tip = '按当前画面尺寸与平台建议自动选择';
-    if (size && profile.height < cap) {
-      tip += '；按源推 ' + profile.height + 'p 最清晰。点工具栏「全屏」让画面变大，会自动升到 ' + cap + 'p';
+    var tip = '固定按 ' + profile.height + 'p（平台主流规格）推流';
+    if (upscaled) {
+      tip += '；当前画面只有 ' + src + '，会等比放大到 ' + profile.height
+        + 'p（细节不会增加）。想更清晰就点工具栏「全屏」或按 F11 让画面铺满屏幕';
     }
     if (offRatio) {
       tip += '；画面不是 16:9（' + aspect.toFixed(2) + ':1），平台播放器上下会有黑边 —— '
@@ -513,12 +512,6 @@
   /** 悬浮条提示：视口不够高（浏览器标签栏/共享提示条在吃空间）时告诉用户怎么升档。 */
   function updateFabTitle(tag, kbps) {
     if (!fab) return;
-    if (live && live.tierChangePending) {
-      fab.title = '画面现在是 ' + live.tierChangePending.width + '×' + live.tierChangePending.height
-        + '，按这个尺寸应该推 ' + live.tierChangePending.height + 'p。'
-        + '平台不允许中途改分辨率（会花屏），点右侧按钮重开一场即可';
-      return;
-    }
     var shortViewport = window.innerHeight < 864 && !document.fullscreenElement;
     fab.title = shortViewport
       ? '当前视口 ' + window.innerWidth + '×' + window.innerHeight
@@ -804,8 +797,7 @@
       asc: null,
       lastKeyTs: -1e9,
       stopReason: null,
-      timer: 0,
-      tierChangePending: null
+      timer: 0
     };
 
     // 等服务端「平台连接成功」再开始发数据，避免连接期间把缓冲撑满
@@ -947,32 +939,6 @@
     var videoTrack = state.stream.getVideoTracks()[0];
 
     /**
-     * 整场分辨率固定：中途换分辨率 = 换 SPS/PPS + 关键帧，YouTube/B 站的转码链路会直接花屏。
-     * 源变大（例如刚进全屏）时只挂一个「待重开」标记，悬浮条给出「用 1080p 重开」按钮。
-     */
-    function maybeReconfigure(srcW, srcH) {
-      if (!srcW || !srcH) return;
-      var limits = provider();
-      var desired = autoProfile(srcW, srcH, limits);
-      var aspectNow = width / height;
-      var aspectNew = desired.width / desired.height;
-      var aspectChanged = Math.abs(aspectNow - aspectNew) / aspectNew > 0.02;
-      if (desired.height === height && !aspectChanged) {
-        if (live && live.tierChangePending) live.tierChangePending = null;
-        return;
-      }
-      if (desired.height > height) {
-        if (live && (!live.tierChangePending || live.tierChangePending.height !== desired.height)) {
-          live.tierChangePending = { width: desired.width, height: desired.height };
-          console.info('[webmc-live] 源变大 → 现在可推 ' + desired.height + 'p；'
-            + '中途改分辨率会让平台解码失步，请点悬浮条「重开」');
-        }
-      } else if (live && live.tierChangePending) {
-        live.tierChangePending = null;
-      }
-    }
-
-    /**
      * 码率自适应：连续卡顿才降，持续稳定才升，范围限制在平台建议区间。
      * 开播前 10 秒是启动洪峰（关键帧+序列头），不参与判断。
      */
@@ -980,21 +946,7 @@
     var okChecks = 0;
     /** 每 3 秒：先看画面是否变大/变小（全屏切换），再决定是否调码率。 */
     function tick() {
-      try { pollSourceSize(); } catch (e) { }
       adaptBitrate();
-    }
-    function pollSourceSize() {
-      var t = state.stream && state.stream.getVideoTracks()[0];
-      var settings = t && t.getSettings ? t.getSettings() : null;
-      if (settings) state.lastSettings = settings;
-      // 直接读 DOM 里的 canvas 尺寸，比 track.getSettings() 更及时可靠
-      // （游戏切全屏后 canvas 会立刻变大，但轨道 settings 可能要等下一帧）。
-      var c = currentCanvasSize();
-      if (c && c.width && c.height) {
-        maybeReconfigure(c.width, c.height);
-        return;
-      }
-      if (settings && settings.width && settings.height) maybeReconfigure(settings.width, settings.height);
     }
     function adaptBitrate() {
       if (!state.videoEncoder || !state.auto) return;
@@ -1161,9 +1113,8 @@
       live.state = 'live';
       fabText.textContent = (live.encodeTag ? live.encodeTag + ' · ' : '') + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps';
       if (fabAction) {
-        var needFull = !document.fullscreenElement;
-        fabAction.hidden = !needFull && !live.tierChangePending;
-        fabAction.textContent = needFull ? '全屏' : ('用 ' + live.tierChangePending.height + 'p 重开');
+        fabAction.hidden = !!document.fullscreenElement;
+        fabAction.textContent = '全屏';
       }
       updateFabTitle(live.encodeTag, stats.kbps);
       setMessage('推流中：' + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps');
@@ -1258,24 +1209,13 @@
     start();
   });
   document.getElementById('live-fab-stop').addEventListener('click', function () { stop('已停止直播'); });
-  // 悬浮条只留两个键：一个「智能动作」（未全屏→全屏；已全屏且能升档→重开）+「停止」。
-  // 为什么非要用户再点一次：屏幕共享的授权弹框会让浏览器退出全屏，而全屏请求只能落在点击手势里。
+  // 悬浮条只有「全屏」+「停止」。为什么全屏要用户自己点：
+  // 屏幕共享的授权弹框会让浏览器退出全屏，而全屏请求只能落在用户点击手势里。
   var fabAction = document.getElementById('live-fab-action');
   if (fabAction) {
     fabAction.addEventListener('click', function () {
       if (!live) { ensureDialogOpen(); return; }
-      if (!document.fullscreenElement) {
-        requestPageFullscreen();
-        focusGame();
-        return;
-      }
-      if (!live.tierChangePending) return;
-      var tag = live.tierChangePending.height + 'p';
-      var oldId = live.id;
-      stop('按新分辨率重开');
-      pendingReplaceId = oldId;
-      start();
-      setMessage('已按 ' + tag + ' 重新开播');
+      requestPageFullscreen();
       focusGame();
     });
   }
@@ -1305,8 +1245,7 @@
         return {
           canvas: currentCanvasSize(),
           track: st ? { width: st.width, height: st.height } : null,
-          encoded: live.videoConfig ? { width: live.videoConfig.width, height: live.videoConfig.height } : null,
-          tierChangePending: live.tierChangePending || null
+          encoded: live.videoConfig ? { width: live.videoConfig.width, height: live.videoConfig.height } : null
         };
       })()
     };
