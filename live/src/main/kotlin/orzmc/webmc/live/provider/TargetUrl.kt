@@ -36,7 +36,10 @@ object TargetUrl {
             return Verdict.Invalid("推流地址端口非法")
         }
         if (!hostAllowed(host, allowedHosts)) {
-            return Verdict.Invalid("该推流主机不在允许列表内：$host")
+            return Verdict.Invalid(
+                "该推流主机不在允许列表内：$host" +
+                    "（如果你设置过 WEBMC_STREAM_ALLOWED_HOSTS，它会**覆盖**默认白名单，把该主机加进去即可）",
+            )
         }
         if (rest.substringAfter('/', "").isBlank()) {
             return Verdict.Invalid("推流地址缺少应用名/串流密钥")

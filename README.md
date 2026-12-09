@@ -93,8 +93,8 @@ WEBMC_STREAM_TOKEN=change-me docker compose up -d
 
 1. B 站：直播中心 → 开播设置，复制「串流密钥」（以 `?streamname=` 开头）；
 2. YouTube：Studio → 创建 → 开始直播，在「串流」面板复制「串流密钥」；
-3. X（Twitter）：直播后台复制「串流地址 + 串流密钥」，两种都能直接粘：
-   完整地址 `rtmps://ingest-….twimg.com:443/live/<key>` 原样用，只填 `<key>` 则自动拼默认地址；
+3. X（Twitter）：<https://x.com/i/live-studio/sources> →「管理源」→ 编码器设置，复制**串流码**即可；
+   也可整段粘 RTMPS 地址（`rtmps://b.live.x.com/x/<串流码>`）；X 只接受 RTMPS，推荐 1080p30 / 9.0 Mbps；
 4. `/play` → 「直播」→ 选平台 → 粘密钥 → 开始：
    - 画面**永远是游戏 canvas**（同源 iframe 里已有的 canvas，不注入脚本）；工具栏/浏览器边框不会入镜；
    - 声音默认开：勾着「带上游戏声音」时浏览器会弹一次选择框（选当前标签页 + 勾「分享标签页音频」），

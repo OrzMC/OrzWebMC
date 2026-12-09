@@ -198,8 +198,9 @@
     var rec;
     if (height >= 1080) {
       // YouTube Studio 对 1080p30 明确建议 6800 kbps（官方表 4500–9000）；B 站 1080p 建议 4000–6000
+      // X 的 Live Studio 明确推荐 1080p30 → 9.0 Mbps；YouTube 是 6800；B 站 6000
       rec = fps >= 60 ? (providerId === 'bilibili' ? 8000 : 9000)
-        : (providerId === 'bilibili' ? 6000 : 6800);
+        : (providerId === 'bilibili' ? 6000 : (providerId === 'x' ? 9000 : 6800));
     } else if (height >= 720) rec = fps >= 60 ? 4000 : 2500;
     else rec = 1500;
     return Math.min(rec, max);
@@ -217,7 +218,7 @@
       720: { 30: [1500, 4000], 60: [2250, 6000] },
       1080: { 30: [4000, 6000], 60: [4500, 8000] }
     },
-    // X（Twitter）：按官方推荐 1080p 上限约 9 Mbps；入口强制 RTMPS。
+    // X（Twitter）：Live Studio 推荐 1920×1080 / 30fps / 视频 9.0 Mbps / 音频 128 kbps；入口强制 RTMPS。
     x: {
       480: { 30: [500, 2000] },
       720: { 30: [1500, 4000], 60: [2250, 6000] },

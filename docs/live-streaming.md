@@ -95,12 +95,12 @@
 
 | | B 站 | YouTube | X（Twitter） |
 |---|---|---|---|
-| 入口 | <https://link.bilibili.com/p/center/index#/my-room/start-live>（直播中心 → 我的直播间 → 开播设置） | YouTube Studio → 右上角「创建」→「开始直播」→ 右侧「串流」 | X 的直播后台（Live Producer / Media Studio）→ 串流设置 |
+| 入口 | <https://link.bilibili.com/p/center/index#/my-room/start-live>（直播中心 → 我的直播间 → 开播设置） | YouTube Studio → 右上角「创建」→「开始直播」→ 右侧「串流」 | <https://x.com/i/live-studio/sources> →「管理源」→ 编码器设置 |
 | 前置条件 | 账号实名认证 + 开通直播（手机绑定）；无需粉丝量 | 频道开启直播功能（通常需 **24 小时**冷却 + 手机验证）；无封禁记录 | 账号已开通直播权限（部分账号需申请；企业号通常可用） |
-| 需要的字段 | 「推流地址」+「串流密钥」——**只把串流密钥**填进 webmc（形如 `?streamname=live_xxx&key=yyy&schedule=rtmp&pflag=1`） | 「串流密钥」（Stream key，一长串字母数字） | **「推流地址」+「串流密钥」两种都可以**：整段粘 `rtmps://ingest-….twimg.com:443/live/<key>`，或只填 `<key>`（服务端自动拼默认地址） |
-| 服务端拼成的地址 | `rtmp://live-push.bilivideo.com/live-bvc/<你的密钥>` | `rtmps://a.rtmps.youtube.com/live2/<你的密钥>` | 原样使用你粘的地址；只填 key 时拼 `rtmps://ingest-a.twimg.com:443/live/<key>` |
+| 需要的字段 | 「推流地址」+「串流密钥」——**只把串流密钥**填进 webmc（形如 `?streamname=live_xxx&key=yyy&schedule=rtmp&pflag=1`） | 「串流密钥」（Stream key，一长串字母数字） | **「串流码」**（Stream key）+ 顶部 RTMPS 地址。**只填串流码**即可，也可整段粘地址 |
+| 服务端拼成的地址 | `rtmp://live-push.bilivideo.com/live-bvc/<你的密钥>` | `rtmps://a.rtmps.youtube.com/live2/<你的密钥>` | 只填串流码时拼 `rtmps://b.live.x.com/x/<串流码>`；粘完整地址则原样使用 |
 | 有效期 | 每次在开播设置里保存/重开播会变；关播后旧密钥可能失效 | 长期有效直到在 Studio 里「重置」 | 每次创建直播会变（X 的 key 跟着这场直播走） |
-| 画质上限 | 1080p **30fps**，码率 ≤ 8000 kbps（建议 4000–6000） | 1080p30/60，建议 ≤ 9000 kbps | 1080p30/60，建议 ≤ 9000 kbps |
+| 画质上限 | 1080p **30fps**，码率 ≤ 8000 kbps（建议 4000–6000） | 1080p30/60，建议 ≤ 9000 kbps | **1920×1080 / 30fps / 视频 9.0 Mbps / 音频 128 kbps**（X 面板上的推荐值，我们的默认就是这个） |
 | 协议 | 只收 RTMP（不支持 RTMPS） | 优先 RTMPS（443），也接受 RTMP | **只收 RTMPS（443）** |
 
 如果 B 站给你的推流地址主机不是 `live-push.bilivideo.com`（带地域前缀等），改用「自定义 RTMP」整段粘完整地址，
@@ -112,9 +112,11 @@ B 站补充：拿密钥后要**在直播中心点「开始直播」**（分区/�
 YouTube 补充：创建直播时选「串流」而不是「网络摄像头」；「直播设置」里能看到延迟选项（低延迟 ≈ 几秒）。
 推流开始后 Studio 顶部会显示「已连接」，10–30 秒后进入 `LIVE`。
 
-X 补充：X 的入口只给 RTMPS，所以 webmc 走 TLS 到 443。若你拿到的地址主机不在默认白名单里
-（`*.twimg.com` / `live-api-s.twimg.com` / `*.pscp.tv`），把主机加进 `WEBMC_STREAM_ALLOWED_HOSTS`
-（或改用「自定义 RTMP」整段粘地址 + 白名单）。开播后 X 的直播页一般 10–20 秒出画面。
+X 补充（2026-12 现行规则）：Live Studio 的「编码器设置」里给的是 **串流码 + `rtmps://b.live.x.com/x`** 两行，
+等价于推流地址 `rtmps://b.live.x.com/x/<串流码>` —— 所以**只把串流码填进来**就够了（也可整段粘地址）。
+X 只接受 **RTMPS（443）**，走 TLS。默认白名单已放行 `*.live.x.com`（含 a/b 等地区入口）与老入口
+`*.twimg.com` / `live-api-s.twimg.com` / `*.pscp.tv`；换成别的主机时加进 `WEBMC_STREAM_ALLOWED_HOSTS`。
+「管理源」里显示「编码器离线」是正常的 —— 那是 X 在等你的编码器连上来。开播后 10–20 秒出画面。
 
 ### 5.1 B 站
 
