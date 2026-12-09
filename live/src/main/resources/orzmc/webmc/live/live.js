@@ -842,7 +842,8 @@
             + '（均值 ' + Math.round((live.chunkBytes / live.chunks) / 1024 * 10) / 10 + ' KB，比值 '
             + ((live.maxChunk || 0) / ((live.chunkBytes / live.chunks) || 1)).toFixed(0) + '×）'
           : '')
-        + (live.dupDropped ? ' · 重帧丢 ' + live.dupDropped : '')
+        + (live.tsNudged ? ' · 时间戳微调 ' + live.tsNudged : '')
+        + (live.overFpsDropped ? ' · 超帧率丢 ' + live.overFpsDropped : '')
         + (live.maxJitterUs > 3000 ? ' · 采集抖动 ' + Math.round(live.maxJitterUs / 1000) + 'ms' : ''));
       lines.push(diagPad('亮度', 8) + '源 ' + (live.srcLum == null ? '?' : live.srcLum)
         + ' · 编码 ' + (live.outLum == null ? '?' : live.outLum) + '（0 = 全黑，画面/亮度都该 > 0）');
@@ -1208,9 +1209,11 @@
       avcC: null,
       asc: null,
       lastKeyTs: -1e9,
-      lastEncodedSlot: -1e9,  // 上一次编码用掉的 1/fps 格子号（同格子的重帧在编码前就丢掉）
+      frameSecAt: 0,          // 当前这一秒的起点（帧率上限保护用）
+      frameSecCount: 0,       // 这一秒已编码的帧数
+      overFpsDropped: 0,      // 因为超过目标帧率而被丢弃的帧
+      tsNudged: 0,            // 时间戳撞格后被 +1ms 微调的帧数（不丢帧）
       lastVideoTs: -1e9,      // 上一次写进 FLV 的视频时间戳（µs，网格对齐后），保证严格递增
-      dupDropped: 0,          // 采集抖动导致「同格子重复帧」被丢弃的数量
       maxJitterUs: 0,         // 源 PTS 相对网格的最大偏差（诊断用：越大说明采集越抖）
       audioSamples: 0,        // 已编码音频采样数（音频 PTS 由它推导）
       stopReason: null,
@@ -1324,11 +1327,16 @@
        * 吸附只消除亚帧抖动（不改变真实节奏），不会让音画越拉越远。
        */
       var tsUs = videoBase > 0 ? (chunk.timestamp - videoBase) : 0;
-      // 编码前已经做过「同格子去重」，这里只需要对齐到网格（结果严格递增）
+      // 吸附到 1/fps 网格（抹掉亚帧抖动），并保证**严格递增**。
+      // 两帧撞到同一格时只往后挪 1ms：既不丢帧，也不会像「+1 整格」那样把时间轴撑大
+      // （每撞一次 +33ms 会让视频慢慢落后音频，平台为了对齐音画会丢视频帧）。
       var grid = Math.round(tsUs / frameUs) * frameUs;
       var jitter = Math.abs(tsUs - grid);
       if (jitter > (state.maxJitterUs || 0)) state.maxJitterUs = jitter;
-      if (grid <= state.lastVideoTs) grid = state.lastVideoTs + 1; // 兜底：绝不允许相同/倒退的时间戳
+      if (grid <= state.lastVideoTs) {
+        grid = state.lastVideoTs + 1000; // +1ms
+        state.tsNudged = (state.tsNudged || 0) + 1;
+      }
       state.lastVideoTs = grid;
       var ts = Math.max(0, Math.round(grid / 1000));
       if (!state.videoSeqSent) {
@@ -1535,20 +1543,22 @@
       if (videoBase < 0) videoBase = timestamp;
       var rel = timestamp - videoBase;
       /**
-       * 帧落格：把源 PTS 吸附到 1/fps 网格，**同一个格子里只保留第一帧**。
+       * 帧率上限保护：采集端偶尔会比目标帧率还快（合成器补帧、短时间内突然刷新）。
+       * 这里只做「每秒不超过 fps 帧」的硬保护（+2 容差，避免秒边界误伤真实帧）。
        *
-       * 采集端（canvas.captureStream / 合成器）的 PTS 有抖动（实测 ±38ms > 一帧），
-       * 两帧可能落进同一格子。此时必须**丢掉后一帧**，不能把时间戳往后推一格 ——
-       * 推格子会让视频时间轴跑得比真实时间快（采集 29fps 却按 30 格递增，每分钟多出 ~2 秒），
-       * 音画越拉越远，平台为了追音频会丢视频帧 → 表现为「码率只有一半 + 画面卡顿」。
+       * 注意：**不要按 1/fps 格子丢弃「同格子」的帧** —— 采集抖动实测 ±17~38ms，
+       * 会把正常相邻的两帧挤进同一格；按格子丢会直接丢掉 15% 的真实帧
+       * （实测 入 13015 → 出 11045，出片率从 26/s 掉到 20/s，画面明显更卡）。
+       * 时间戳的单调性在 onVideoOutput 里用「+1ms」兜底，不需要在这里丢帧。
        */
-      var slot = Math.round(rel / frameUs);
-      if (slot <= state.lastEncodedSlot) {
-        state.dupDropped = (state.dupDropped || 0) + 1;
+      var nowMs = Date.now();
+      if (nowMs - state.frameSecAt >= 1000) { state.frameSecAt = nowMs; state.frameSecCount = 0; }
+      if (state.frameSecCount >= fps + 2) {
+        state.overFpsDropped = (state.overFpsDropped || 0) + 1;
         source.close();
         return;
       }
-      state.lastEncodedSlot = slot;
+      state.frameSecCount++;
       // rel 单位是微秒：2 000 000 µs = 2 秒一个关键帧（之前写成 2000 变成了 2ms → 每帧都是关键帧，
       // 码率全被关键帧吃掉，平台侧看起来像黑屏/花屏）
       // 关键帧间隔：2s → 4s。
@@ -1914,7 +1924,7 @@
       videoSeqSent: live.videoSeqSent, audioSeqSent: live.audioSeqSent,
       encode: live.videoConfig ? { codec: live.videoConfig.codec, width: live.videoConfig.width, height: live.videoConfig.height, bitrate: live.videoConfig.bitrate } : null,
       rateMode: live.rateMode, measuredKbps: live.measuredKbps, bitrateUsed: live.bitrateUsed,
-      dupDropped: live.dupDropped, maxJitterUs: live.maxJitterUs,
+      tsNudged: live.tsNudged, overFpsDropped: live.overFpsDropped, maxJitterUs: live.maxJitterUs,
       framesIn: live.framesIn, dropped: live.dropped, outputFps: live.outputFps,
       metaSent: live.metaSent, avcC: !!live.avcC, noConfig: live.noConfig || 0,
       wsState: live.ws && live.ws.readyState, buffered: live.ws && live.ws.bufferedAmount,
