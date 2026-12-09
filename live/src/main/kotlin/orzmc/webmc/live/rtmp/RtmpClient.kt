@@ -122,7 +122,12 @@ class RtmpClient(
     /** 发送一个 FLV tag（音视频/metadata）；时间戳沿用浏览器给的毫秒时间轴。 */
     override fun sendTag(tag: FlvTag) {
         val w = writer ?: throw RtmpException("推流连接尚未建立")
-        val csid = if (tag.type == FlvTag.SCRIPT) RtmpChunkWriter.CSID_COMMAND else RtmpChunkWriter.CSID_STREAM
+        // 音视频分属不同 chunk stream：同一个 csid 上混发会让时间戳非单调（严格平台会判失序）
+        val csid = when (tag.type) {
+            FlvTag.SCRIPT -> RtmpChunkWriter.CSID_COMMAND
+            FlvTag.AUDIO -> RtmpChunkWriter.CSID_AUDIO
+            else -> RtmpChunkWriter.CSID_VIDEO
+        }
         synchronized(writeLock) {
             w.writeMessage(csid, tag.type, activeStreamId, tag.timestamp, tag.data, tag.offset, tag.size)
         }
