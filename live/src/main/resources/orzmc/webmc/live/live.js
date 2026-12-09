@@ -1071,9 +1071,10 @@
 
     startButton.disabled = true;
     var wantAudio = canTab && inputAudio.checked;
+    var created = null;
 
     try {
-      var created = await createSession(wantAudio);
+      created = await createSession(wantAudio);
       setMessage(t('msg.capturing'));
       var canvasStream = await captureCanvasStream(30);
       var stream = canvasStream;
@@ -1104,6 +1105,11 @@
       await beginPush(created, stream, wantAudio);
     } catch (e) {
       console.error('[webmc-live] start failed:', e && e.message, e && e.stack);
+      // 会话已经建好但没能开播（用户取消共享框 / 浏览器不支持编码 / 网络错）：
+      // 立刻把名额还回去，否则 60 秒内再点「开始直播」会撞「同一来源的推流数已达上限」。
+      if (created && created.id) {
+        try { await api('/live/api/sessions/' + created.id, { method: 'DELETE' }); } catch (e2) { /* 尽力而为 */ }
+      }
       startButton.disabled = false;
       setMessage(errorText(e), true);
       ensureDialogOpen();

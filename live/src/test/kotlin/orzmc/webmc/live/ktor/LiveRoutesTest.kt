@@ -79,7 +79,13 @@ class LiveRoutesTest {
             setBody(body)
         }
         assertEquals(HttpStatusCode.Created, first.status)
-        val id = Json.parseToJsonElement(first.bodyAsText()).jsonObject.getValue("id").jsonPrimitive.content
+        val firstJson = Json.parseToJsonElement(first.bodyAsText()).jsonObject
+        val id = firstJson.getValue("id").jsonPrimitive.content
+        // 第一路必须真的接上推流连接，才算占住同 IP 名额
+        // （没接上的会话属于残留，会被 create() 直接回收 —— 见 SessionManagerChurnTest）
+        relay.sessions.consumeNonce(firstJson.getValue("ingestPath").jsonPrimitive.content.substringAfterLast('/'))!!
+            .start()
+        kotlinx.coroutines.delay(200)
 
         // 不带 replace：同一 IP 第二路会被拒（maxSessionsPerIp = 1）
         val second = client.post("/live/api/sessions") {

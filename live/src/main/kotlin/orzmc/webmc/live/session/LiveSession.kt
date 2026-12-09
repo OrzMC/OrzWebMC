@@ -130,6 +130,7 @@ class LiveSession internal constructor(
     @Volatile
     private var tagCount = 0L
 
+    @Volatile
     private var worker: Thread? = null
     private var watchdog: Thread? = null
 
@@ -399,6 +400,9 @@ class LiveSession internal constructor(
 
     /** 每个目标的重连失败次数：用来指数退避，避免「平台挂了 7 天 → 我们每 15 秒造一个线程/连接」。 */
     private val reconnectFailures = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+
+    /** 有没有推流连接（WebSocket）接进来过：没接上过的会话不可能在推流，可以安全回收。 */
+    fun hasIngest(): Boolean = worker != null
 
     /** 诊断面板用：待发字节数。 */
     fun queuedBytes(): Int = queuedBytes.get()
