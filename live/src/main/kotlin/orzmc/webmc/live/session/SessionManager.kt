@@ -107,7 +107,25 @@ class SessionManager(
             }
             val ipCount = perIp.getOrPut(clientIp) { AtomicInteger() }
             if (ipCount.get() >= config.maxSessionsPerIp) {
-                return CreateSessionResult.Rejected(429, "同一来源的推流数已达上限")
+                // 先回收「建了会话但一直没连上推流连接」的残留：用户取消共享框、切换平台、
+                // 浏览器编码不支持等都会留下这种会话，它们占着名额却永远不可能在推流。
+                // 不回收的话，用户 60 秒内再点一次「开始直播」就只会看到 429。
+                val stale = sessions.values.filter {
+                    it.clientIp == clientIp && it.state == SessionState.CONNECTING && !it.hasIngest()
+                }
+                if (stale.isNotEmpty()) {
+                    log.info(
+                        "live session 回收未连接的残留会话: ip={} ids={}",
+                        clientIp, stale.joinToString(",") { it.id },
+                    )
+                    stale.forEach { stop(it.id) }
+                }
+                if (ipCount.get() >= config.maxSessionsPerIp) {
+                    return CreateSessionResult.Rejected(
+                        429,
+                        "同一来源的推流数已达上限（正在推流中；先停掉当前这场再开新的）",
+                    )
+                }
             }
             ipCount.incrementAndGet()
 

@@ -92,7 +92,13 @@ class SessionManagerTest {
     fun enforcesConcurrencyLimitPerIp() {
         val cfg = config(maxSessions = 2, maxPerIp = 1)
         val sessions = manager(cfg, RecordingSink())
-        assertIs<CreateSessionResult.Ok>(sessions.create(CreateSessionRequest("bilibili", "?a=1"), "10.0.0.1"))
+        val first = assertIs<CreateSessionResult.Ok>(
+            sessions.create(CreateSessionRequest("bilibili", "?a=1"), "10.0.0.1"),
+        )
+        // 「建了但没连上」的会话会被视为残留并回收，所以这里必须真的接上推流连接才算占名额
+        val live = assertNotNull(sessions.consumeNonce(first.nonce))
+        live.start()
+        Thread.sleep(200)
         val second = sessions.create(CreateSessionRequest("youtube", "abc"), "10.0.0.1")
         val rejected = assertIs<CreateSessionResult.Rejected>(second)
         assertEquals(429, rejected.status)
