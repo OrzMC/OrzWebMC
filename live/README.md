@@ -46,6 +46,22 @@ val sessions2 = SessionManager(cfg, ProviderCatalog.default(cfg)) { target -> My
 ./gradlew :live:publishToMavenLocal   # 产出 orzmc.webmc:webmc-live:0.2.0（仅本地，不发布中央仓库）
 ```
 
+## 变更红线（别破坏「可独立复用」）
+
+> 完整清单在仓库根目录 [`AGENTS.md`](../AGENTS.md) §2，几条最容易踩的：
+
+1. **依赖方向只能「宿主 → live」**：`live/` 不得 import `orzmc.webmc.*`（`BoundaryTest` 守护）。
+2. **唯一 Ktor 依赖点是 `ktor/`**：`provider/ flv/ rtmp/ session/` 必须与框架无关。
+3. **前端不依赖宿主类名**：CSS 只用 `.live-*` 与 `body.live-full` / `body.live-streaming`；
+   宿主元素一律通过配置选择器取（`iframeSelector/shellSelector/barSelector`）；
+   给宿主元素只**加**自己的类（`.live-launch`/`.live-bar`），不改宿主既有类名。
+   （`BoundaryTest` 会扫描 `live.css` / `live.js` 里的硬编码，命中即红。）
+4. **对外 API 最小**：`LiveRelay(config|install|render*|asset|clientConfigJson|status|close)`；
+   webmc 专有逻辑留宿主，别塞进组件。
+5. **新增前端文件要同步四处**：`LiveRelay.asset()` 白名单 → `BoundaryTest` 资源清单 →
+   `HOST-INTEGRATION.md` → `docs/live-streaming.md`。
+6. **文案走 i18n**（`data-i18n` / `t()`），**不注册键盘快捷键**。
+
 ## 约定
 
 - `StreamSink` 是唯一出口抽象；默认实现 `RtmpClient`（simple handshake + AMF0 + chunk）。

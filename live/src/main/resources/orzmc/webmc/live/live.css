@@ -4,11 +4,11 @@
  * ============================================================ */
 
 /* ---------------------------------------- 工具栏按钮 */
-.bar-button.live{position:relative;padding-left:20px;color:#ffc9c9;border-color:#4a2a2f;background:#221519}
-.bar-button.live:before{content:"";position:absolute;left:9px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px rgba(239,68,68,.8)}
-.bar-button.live:hover{border-color:#7a3b42;background:#2f1b20;color:#fff}
-.bar-button.live.live-on{color:#fff;border-color:#7a3b42;background:#3a1a1f}
-.bar-button.live.live-on:before{animation:live-pulse 1.4s ease-in-out infinite}
+.live-launch{position:relative;padding-left:20px;color:#ffc9c9;border-color:#4a2a2f;background:#221519}
+.live-launch:before{content:"";position:absolute;left:9px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px rgba(239,68,68,.8)}
+.live-launch:hover{border-color:#7a3b42;background:#2f1b20;color:#fff}
+.live-launch.live-on{color:#fff;border-color:#7a3b42;background:#3a1a1f}
+.live-launch.live-on:before{animation:live-pulse 1.4s ease-in-out infinite}
 @keyframes live-pulse{0%,100%{opacity:1;box-shadow:0 0 8px rgba(239,68,68,.9)}50%{opacity:.45;box-shadow:0 0 2px rgba(239,68,68,.3)}}
 
 /* ---------------------------------------- 开播弹窗 */
@@ -37,7 +37,7 @@
 .live-message.error{color:#fca5a5}
 .live-warn{margin:0;font-size:11px;line-height:1.6;color:#6f7787}
 .live-foot{display:flex;justify-content:flex-end;gap:8px;padding:10px 16px;border-top:1px solid #242836}
-.live-foot .bar-button{height:34px}
+.live-foot .live-btn{height:34px}
 .live-auto{margin:0;padding:8px 10px;border:1px solid #2a2f3d;border-radius:9px;background:#0d1017;color:#a9b1c1;font-size:12px;line-height:1.5}
 
 /* 下拉框：自绘箭头、右内边距足够、长文本省略 */

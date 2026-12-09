@@ -1,0 +1,70 @@
+# AGENTS.md — OrzWebMC（`webmc`）
+
+> 本文件是 `webmc` 子模块的 AI 协作指引（单一事实源）。父仓库 `OrzMC/AGENTS.md` 的规则是**下限**，
+> 这里是**上限**：冲突时以本文件为准（它更贴近代码）。
+> 方案与细节看 `docs/`；接手状态看父仓库的 `HANDOFF.md`。
+
+## 1. 这个仓库是什么
+
+自托管的 **Eaglercraft Web 客户端托管服务**（Kotlin + Ktor）：
+
+- 把官方单文件客户端（`webmc-data/versions/<ver>/client.html`）托起来，`/play` 给出播放壳（iframe + 工具栏）；
+- 提供**可插拔的直播推流模块** `:live`：浏览器用 WebCodecs 编码 H.264/AAC 并自封 FLV，
+  服务端只做 `FLV tag → RTMP message` 的字节泵（不转码、不装 ffmpeg）。
+
+## 2. 直播模块 `:live` 的隔离红线（**不可破坏**）
+
+> 背景：`live/` 必须能**整体搬走**、作为独立组件被其它项目复用（接入方式见 `live/HOST-INTEGRATION.md`）。
+> 下面每一条都有测试或 review 把关；要改这些约束，先改本文档并说明理由，**不要绕过**。
+
+### 2.1 服务端
+
+1. **依赖方向只能是「宿主 → live」**：`live/src/main/kotlin` 不得 `import orzmc.webmc.*`（`orzmc.webmc.live.*` 除外）。
+   守护者：`BoundaryTest.liveModuleDoesNotImportHostCode`。
+2. **不读环境变量**：所有配置由宿主映射成 `LiveRelayConfig`（token / 白名单 / 上限 / 选择器 / 队列）。
+3. **唯一绑定 Web 框架的地方是 `live/ktor/`**：`provider/`、`flv/`、`rtmp/`、`session/` 必须与框架无关，
+   别的项目可以只依赖它们、自己写 HTTP/WebSocket 适配。
+4. **对外 API 保持最小**：`LiveRelay(config)`、`install(app)`、`renderStyles/renderButtonHtml/renderDialogHtml/renderScript/renderAssetLinks`、
+   `asset(name)`、`clientConfigJson()`、`status()`、`close()`。
+   新增公共成员前先问：这是「组件能力」还是「webmc 专有逻辑」？专有的留在宿主（如 `PlayPage`）。
+5. **前端资源必须能独立加载**：`GET /live/assets/{live.js,live.css,live-dialog.html,live-button.html,config.js,config.json}`
+   常驻可用（未启用时 404）。新增前端文件要同时改四处：
+   `LiveRelay.asset()` 白名单 → `BoundaryTest` 的资源清单 → `live/HOST-INTEGRATION.md` → `docs/live-streaming.md`。
+
+### 2.2 前端
+
+6. **不得依赖宿主的类名/全局**：
+   - CSS 只允许两类选择器：`.live-*`（本模块自己的元素）与 `body.live-full` / `body.live-streaming`（本模块维护的状态类）；
+     **禁止**出现 `.play-shell`、`.play-bar` 等宿主类名。守护者：`BoundaryTest.frontendCssDoesNotDependOnHostClasses`。
+   - JS 取宿主元素一律走配置：`cfg.iframeSelector` / `cfg.shellSelector` / `cfg.barSelector`；
+     **禁止** `document.querySelector('.play-…')` 这类硬编码。守护者：`BoundaryTest.frontendJsUsesConfiguredSelectors`。
+   - 需要给宿主元素打标记时，只**加自己的类**（`.live-launch`、`.live-bar`），**不得改宿主既有类名**。
+7. **全屏判断/请求按优先级退化**：`cfg.fullscreen.set/is` → `window.__webmcPlay` → Fullscreen API → 壳上的 `.full` 类。
+   任何一层都不可写成"必须有某一层"。
+8. **文案走 i18n**：HTML 用 `data-i18n` / `data-i18n-ph`，JS 用 `t('key')`；默认中文，宿主可用 `cfg.i18n` 覆盖。
+9. **不注册键盘快捷键**（会和游戏抢输入）；所有入口都是按钮。诊断信息用 `诊断` 按钮打开。
+
+### 2.3 行为红线（来自真实事故）
+
+| 红线 | 原因 |
+|---|---|
+| **编码参数整场固定**，不在推流中改分辨率 | 中途换 SPS/PPS 会让平台解码器失步 → 花屏/黑屏（实测 YouTube 变彩条） |
+| 源尺寸与编码尺寸不一致时**等比缩放 + 黑边**，不拉伸 | 拉伸会让画面变形 |
+| 取 `VideoFrame` 尺寸只用 `displayWidth/codedWidth` | **没有** `.width/.height`；用错会画出全黑帧（码率掉到 100~200kbps、平台黑屏） |
+| 关键帧间隔用微秒（`>= 2_000_000`） | 写成 `2000` 会变成每帧都是关键帧，码率全被吃掉 |
+| 目标断开要能发现（RTMP ping 探测） | 走代理时本地 socket 仍 ESTABLISHED，写成功但平台收不到 |
+
+## 3. 自测清单（改完必跑）
+
+```bash
+./gradlew test                        # :live 45 + webmc 12
+./gradlew :live:publishToMavenLocal   # 验证组件能独立产出（orzmc.webmc:webmc-live）
+node scripts/live-smoke/e2e.mjs …     # 端到端：假客户端 + 无头浏览器 + ffmpeg 收流（见该目录 README）
+```
+
+本地起服务：`./scripts/run-local.sh`（默认 `127.0.0.1:8300`，token `devtoken`）。
+
+## 4. 发版
+
+见 `docs/live-streaming.md` §17（合并 PR → 打 tag 触发镜像 → 父仓库 bump 指针 + 更新 `HANDOFF.md`）。
+**发版前必须由维护者手动验收**，AI 不要自行合并/打 tag。

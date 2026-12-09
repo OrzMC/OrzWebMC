@@ -28,6 +28,29 @@ class BoundaryTest {
         assertTrue(offenders.isEmpty(), "live 模块不得依赖宿主代码：\n" + offenders.joinToString("\n"))
     }
 
+    /**
+     * 前端样式不得依赖宿主类名：只允许 `.live-*` 与 `body.live-full` / `body.live-streaming`。
+     * 这条守护「组件能整体搬走」——否则换个宿主，工具栏自动隐藏就全失效了。
+     */
+    @Test
+    fun frontendCssDoesNotDependOnHostClasses() {
+        val css = File("src/main/resources/orzmc/webmc/live/live.css").readText()
+        val forbidden = listOf("play-shell", "play-bar", "bar-button")
+        val offenders = forbidden.filter { css.contains(it) }
+        assertTrue(offenders.isEmpty(), "live.css 不得引用宿主类名：${offenders.joinToString()}")
+    }
+
+    /** 前端脚本取宿主元素必须走配置（iframeSelector/shellSelector/barSelector），不得硬编码。 */
+    @Test
+    fun frontendJsUsesConfiguredSelectors() {
+        val js = File("src/main/resources/orzmc/webmc/live/live.js").readText()
+        forbiddenSelector.findAll(js).forEach { m ->
+            throw AssertionError("live.js 里出现硬编码的宿主选择器：${m.value}（请改用 cfg.xxxSelector）")
+        }
+    }
+
+    private val forbiddenSelector = Regex("""querySelector\(\s*['"](\.[a-z-]*play-|\.bar-)""")
+
     @Test
     fun liveModuleOwnsItsFrontendAssets() {
         val assets = listOf("live.js", "live.css", "live-dialog.html", "live-button.html")
