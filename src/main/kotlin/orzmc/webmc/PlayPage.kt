@@ -139,9 +139,16 @@ internal object PlayPage {
                 // 用 documentElement 而不是 shell：直播间悬浮条/预览面板在 shell 外面，
                 // 只让 shell 进全屏会把它们藏掉。整页全屏 = 相当于按 F11，视口高度才到 1080。
                 try{
-                  if(full&&document.documentElement.requestFullscreen){document.documentElement.requestFullscreen().catch(function(){});}
-                  else if(!full&&document.fullscreenElement){document.exitFullscreen().catch(function(){});}
-                }catch(e){}
+                  if(full&&document.documentElement.requestFullscreen){
+                    document.documentElement.requestFullscreen().catch(function(e){
+                      console.warn('[webmc-play] requestFullscreen failed:',e&&e.message);
+                    });
+                  }else if(!full&&document.fullscreenElement){
+                    document.exitFullscreen().catch(function(e){
+                      console.warn('[webmc-play] exitFullscreen failed:',e&&e.message);
+                    });
+                  }
+                }catch(e){console.warn('[webmc-play] fullscreen threw:',e&&e.message);}
                 focusGame();
               });
               reloadButton.addEventListener('click',function(){

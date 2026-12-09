@@ -1190,7 +1190,35 @@
 
   /* --------------------------------------------------------------- 推流 */
 
+  /**
+   * 整页全屏（等价 F11）。必须在用户点击的手势里同步调用，否则浏览器会拒绝。
+   * 顺手把播放壳切到 .full，否则全屏了壳还是 1180×820、游戏画面不会变大。
+   */
+  function requestPageFullscreen() {
+    if (document.fullscreenElement) return;
+    var shellEl = document.querySelector(cfg.shellSelector || '#shell');
+    var sizeBtn = document.getElementById('size');
+    if (shellEl && !shellEl.classList.contains('full')) {
+      shellEl.classList.add('full');
+      if (sizeBtn) {
+        sizeBtn.textContent = '小窗';
+        sizeBtn.setAttribute('aria-pressed', 'true');
+      }
+    }
+    try {
+      var p = document.documentElement.requestFullscreen ? document.documentElement.requestFullscreen() : null;
+      if (p && p.catch) {
+        p.catch(function (e) { console.warn('[webmc-live] fullscreen denied:', e && e.message); });
+      }
+    } catch (e) {
+      console.warn('[webmc-live] fullscreen threw:', e && e.message);
+    }
+  }
+
   async function start() {
+    // 现在还在「开始直播」的点击手势里：顺手进整页全屏，
+    // 让浏览器标签栏/任务栏让出空间，游戏 canvas 才会到 1080（否则只有 ~825 高 → 720p）
+    requestPageFullscreen();
     var mainProvider = provider();
     var providers = selectedProviders();
     var p = limitsFor(providers);
@@ -1741,6 +1769,13 @@
     if (stats.state === 'live') {
       live.state = 'live';
       fabText.textContent = (live.encodeTag ? live.encodeTag + ' · ' : '') + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps';
+      if (fab) {
+        // 视口不够高（浏览器标签栏/任务栏在吃空间）时，推流档位必然 ≤720p，给个可操作的提示
+        fab.title = (window.innerHeight < 864 && !document.fullscreenElement)
+          ? '当前视口 ' + window.innerWidth + '×' + window.innerHeight + '，只能推 '
+            + (live.encodeTag || '720p') + '。按 F11 或点工具栏「全屏」让浏览器让出边框后可升到 1080p'
+          : '';
+      }
       setMessage('推流中：' + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps');
     } else if (stats.state === 'failed') {
       fail(stats.error || '推流失败');
@@ -1855,6 +1890,8 @@
       metaSent: live.metaSent, avcC: !!live.avcC, noConfig: live.noConfig || 0,
       wsState: live.ws && live.ws.readyState, buffered: live.ws && live.ws.bufferedAmount,
       // 分辨率排查用：源头到底多大（canvas / 轨道 / 裁剪框）
+      viewport: window.innerWidth + 'x' + window.innerHeight + ' @' + (window.devicePixelRatio || 1) + 'x'
+        + (document.fullscreenElement ? ' (fullscreen)' : ''),
       source: (function () {
         var t = live.stream && live.stream.getVideoTracks()[0];
         var st = t && t.getSettings ? t.getSettings() : null;
