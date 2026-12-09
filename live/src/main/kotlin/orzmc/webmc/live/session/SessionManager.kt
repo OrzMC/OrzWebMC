@@ -75,10 +75,10 @@ class SessionManager(
             return CreateSessionResult.Rejected(400, "最多同时推到 ${config.maxTargetsPerSession} 个平台")
         }
 
-        // 重开：先把上一次的会话收掉（同 IP 限额默认是 1，否则会直接被拒）
-    request.replace?.trim()?.takeIf { it.isNotEmpty() }?.let { stop(it) }
+            // 重开：先把上一次的会话收掉（同 IP 限额默认是 1，否则会直接被拒）
+        request.replace?.trim()?.takeIf { it.isNotEmpty() }?.let { stop(it) }
 
-    val resolved = mutableListOf<ResolvedTarget>()
+        val resolved = mutableListOf<ResolvedTarget>()
         for (item in requested) {
             val provider = catalog.byId(item.provider.trim())
                 ?: return CreateSessionResult.Rejected(400, "未知直播平台：${item.provider}")

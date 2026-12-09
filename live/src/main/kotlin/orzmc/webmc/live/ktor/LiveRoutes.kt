@@ -94,6 +94,7 @@ internal fun Route.liveRoutes(relay: LiveRelay) {
                     fps = body.fps,
                     bitrateKbps = body.bitrateKbps,
                     audio = body.audio,
+                    replace = body.replace,
                 ),
                 call.clientIp(),
             )
@@ -277,6 +278,8 @@ internal data class CreateSessionBody(
     val fps: Int? = null,
     val bitrateKbps: Int? = null,
     val audio: Boolean = true,
+    /** 重开播：先顶掉这个旧会话（否则会撞「同一来源的推流数已达上限」）。 */
+    val replace: String? = null,
 )
 
 @Serializable

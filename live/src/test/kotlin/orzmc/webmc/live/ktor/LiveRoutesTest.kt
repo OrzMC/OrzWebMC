@@ -28,6 +28,7 @@ import orzmc.webmc.live.session.SessionManager
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private class RecordingSink : StreamSink {
@@ -61,6 +62,42 @@ class LiveRoutesTest {
         assertEquals(HttpStatusCode.OK, ok.status)
         assertContains(ok.bodyAsText(), "bilibili")
         assertContains(ok.bodyAsText(), "youtube")
+    }
+
+    @Test
+    fun replaceStopsPreviousSessionBeforeLimitCheck() = testApplication {
+        // custom 平台要填完整 URL，所以得放行 127.0.0.1（否则会被 SSRF 白名单挡掉）
+        val cfg = LiveRelayConfig(token = "secret", allowedHosts = setOf("127.0.0.1"))
+        val catalog = ProviderCatalog.default(cfg)
+        val relay = LiveRelay(cfg, catalog, SessionManager(cfg, catalog) { RecordingSink() })
+        application { relay.install(this) }
+        val body = """{"provider":"custom","key":"rtmp://127.0.0.1:19999/live/a","height":1080,"fps":30,"bitrateKbps":6000}"""
+
+        val first = client.post("/live/api/sessions") {
+            header("X-Live-Token", "secret")
+            header("Content-Type", "application/json")
+            setBody(body)
+        }
+        assertEquals(HttpStatusCode.Created, first.status)
+        val id = Json.parseToJsonElement(first.bodyAsText()).jsonObject.getValue("id").jsonPrimitive.content
+
+        // 不带 replace：同一 IP 第二路会被拒（maxSessionsPerIp = 1）
+        val second = client.post("/live/api/sessions") {
+            header("X-Live-Token", "secret")
+            header("Content-Type", "application/json")
+            setBody(body)
+        }
+        assertEquals(HttpStatusCode.TooManyRequests, second.status)
+
+        // 带 replace：旧会话先被停掉，新会话能建起来（自动降档重开走这条路）
+        val third = client.post("/live/api/sessions") {
+            header("X-Live-Token", "secret")
+            header("Content-Type", "application/json")
+            setBody("""{"provider":"custom","key":"rtmp://127.0.0.1:19999/live/b","height":720,"fps":30,"bitrateKbps":2500,"replace":"$id"}""")
+        }
+        assertEquals(HttpStatusCode.Created, third.status)
+        assertEquals(1, relay.sessions.all().size)
+        assertNull(relay.sessions.byId(id))
     }
 
     @Test

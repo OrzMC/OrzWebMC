@@ -588,40 +588,55 @@
     if (height > 720) sizes.push([Math.round(width * 720 / height / 2) * 2, 720]);
     if (height > 480) sizes.push([Math.round(width * 480 / height / 2) * 2, 480]);
 
-    var fallback = null;
-    for (var s = 0; s < sizes.length; s++) {
-      var w = Math.max(2, sizes[s][0]);
-      var h = Math.max(2, sizes[s][1]);
-      var codecs = h > 720
-        ? ['avc1.640028', 'avc1.4d4028', 'avc1.640029', 'avc1.4d4029', 'avc1.640032']
-        : ['avc1.42001f', 'avc1.4d401f', 'avc1.64001f', 'avc1.42001e', 'avc1.4d4028', 'avc1.640028'];
-      for (var m = 0; m < modes.length; m++) {
-        for (var i = 0; i < codecs.length; i++) {
-          var config = {
-            codec: codecs[i],
-            width: w,
-            height: h,
-            bitrate: bitrateKbps * 1000,
-            framerate: fps,
-            latencyMode: 'realtime',
-            hardwareAcceleration: modes[m],
-            avc: { format: 'avc' }
-          };
-          try {
-            var support = await VideoEncoder.isConfigSupported(config);
-            if (!support || !support.supported) continue;
-            var hw = support.hardwareAcceleration
-              || (support.config && support.config.hardwareAcceleration)
-              || modes[m];
-            var candidate = { config: config, width: w, height: h, downgraded: h < height, hw: hw };
-            // 真·硬件编码直接返回；软编只记下来当兜底，继续找硬件（软编 1080p 通常跟不上）
-            if (hw === 'prefer-hardware') return candidate;
-            if (!fallback) fallback = candidate;
-          } catch (e) { /* 换下一个 codec / 软编 / 分辨率 */ }
+    /**
+     * 码率模式：**必须优先 `constant`（≈CBR）**。
+     * WebCodecs 的默认是 `variable`：编码器按"画面复杂度"省码率，Minecraft 这种大面积平色/贴图的
+     * 画面实测只跑出 1 Mbps 左右（YouTube 侧报「比特率 1066 Kbps 低于建议值 6800」）。
+     * `constant` 会把码率钉在目标值上，平台才按 1080p 给档位。
+     * 部分硬件编码器不支持 constant（isConfigSupported 会把 bitrateMode 改回 variable），此时照实记录。
+     */
+    async function findWith(rateMode) {
+      var fallback = null;
+      for (var s = 0; s < sizes.length; s++) {
+        var w = Math.max(2, sizes[s][0]);
+        var h = Math.max(2, sizes[s][1]);
+        var codecs = h > 720
+          ? ['avc1.640028', 'avc1.4d4028', 'avc1.640029', 'avc1.4d4029', 'avc1.640032']
+          : ['avc1.42001f', 'avc1.4d401f', 'avc1.64001f', 'avc1.42001e', 'avc1.4d4028', 'avc1.640028'];
+        for (var m = 0; m < modes.length; m++) {
+          for (var i = 0; i < codecs.length; i++) {
+            var config = {
+              codec: codecs[i],
+              width: w,
+              height: h,
+              bitrate: bitrateKbps * 1000,
+              framerate: fps,
+              latencyMode: 'realtime',
+              hardwareAcceleration: modes[m],
+              avc: { format: 'avc' }
+            };
+            if (rateMode) config.bitrateMode = rateMode;
+            try {
+              var support = await VideoEncoder.isConfigSupported(config);
+              if (!support || !support.supported) continue;
+              var got = support.config || {};
+              var hw = got.hardwareAcceleration || support.hardwareAcceleration || modes[m];
+              // 浏览器可能把 constant 悄悄降级成 variable，照它给的写回配置里
+              var candidate = {
+                config: config, width: w, height: h, downgraded: h < height, hw: hw,
+                rateMode: got.bitrateMode || rateMode || 'variable'
+              };
+              // 真·硬件编码直接返回；软编只记下来当兜底，继续找硬件（软编 1080p 通常跟不上）
+              if (hw === 'prefer-hardware') return candidate;
+              if (!fallback) fallback = candidate;
+            } catch (e) { /* 换下一个 codec / 软编 / 分辨率 */ }
+          }
         }
       }
+      return fallback;
     }
-    return null;
+
+    return (await findWith('constant')) || (await findWith(null));
   }
 
   /**
@@ -725,6 +740,8 @@
     }
     if (live) {
       var enc = live.videoEncoder;
+      lines.push(diagPad('丢帧率', 10) + (live.framesIn ? Math.round((live.dropped || 0) * 100 / live.framesIn) + '%' : '—')
+        + (live.framesIn ? '（入帧 ' + live.framesIn + ' / 丢 ' + live.dropped + '）' : ''));
       lines.push(diagPad('视频链路', 10) + '入帧 ' + (live.framesIn || 0)
         + ' · 出片 ' + (live.videoOutputs || 0)
         + ' · 丢帧 ' + (live.dropped || 0)
@@ -744,7 +761,9 @@
         + ' · 缩放画布 ' + (live.scaled ? '是' : '否')
         + (live.encoderBacklog ? ' · 编码排队丢弃 ' + live.encoderBacklog : ''));
       lines.push(diagPad('码率', 10) + '目标 ' + (live.bitrateUsed || 0) + ' kbps'
-        + (live.auto ? '（区间 ' + live.auto.minKbps + '–' + live.auto.maxKbps + '）' : ''));
+        + (live.auto ? '（区间 ' + live.auto.minKbps + '–' + live.auto.maxKbps + '）' : '')
+        + ' · 模式 ' + (live.rateMode || 'variable')
+        + ' · 实测 ' + ((live.measuredKbps == null ? '—' : live.measuredKbps) + ' kbps'));
     }
     if (size) {
       var p = limitsFor(selectedProviders());
@@ -863,7 +882,8 @@
         method: 'POST',
         body: JSON.stringify({
           targets: [{ provider: mainProvider.id, key: key }].concat(extraTargets),
-          height: Math.min(p.maxHeight, 1080),
+          // 自动降档后这里要报真实高度，别让平台/日志以为还是 1080p
+          height: Math.min(p.maxHeight, forceOutputHeight || 1080),
           fps: fps,
           bitrateKbps: p.maxBitrateKbps,
           audio: wantAudio,
@@ -961,6 +981,7 @@
       audioConfig: audioConfig,
       encodeTag: encH + 'p',
       bitrateUsed: bitrateUsed,
+      rateMode: (picked && picked.rateMode) || 'variable',
       hw: picked.hw || '?',
       scaled: false,
       framesIn: 0,
@@ -1254,7 +1275,8 @@
       }
       // 编码器跟不上（队列堆积）时主动丢帧：否则延迟会一路涨，平台侧看起来像卡死
       var enc0 = state.videoEncoder;
-      if (enc0 && enc0.encodeQueueSize > 4) {
+      // 阈值别太小：1080p 软编排队 4~10 帧是常态，太激进会把出片率压下来，码率也跟着掉
+      if (enc0 && enc0.encodeQueueSize > 12) {
         state.dropped++;
         state.encoderBacklog = (state.encoderBacklog || 0) + 1;
         source.close();
@@ -1390,6 +1412,8 @@
       // 刚开流：共享选择框 / 全屏都抢过焦点，把键盘还给客户端，否则游戏收不到按键
       if (live.state !== 'live') setTimeout(focusGame, 0);
       live.state = 'live';
+      // 服务端统计的发送码率 = 平台真实收到的码率（诊断面板要看这个）
+      live.measuredKbps = stats.kbps;
       fabText.textContent = (live.encodeTag ? live.encodeTag + ' · ' : '') + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps';
       updateFabTitle(live.encodeTag, stats.kbps);
       // 某个平台断开时直接提示（服务端会自动重连，重连期间用户能看到原因）
@@ -1517,6 +1541,8 @@
       pendingBytes: live.pendingBytes, encoders: live.encoders.length,
       videoSeqSent: live.videoSeqSent, audioSeqSent: live.audioSeqSent,
       encode: live.videoConfig ? { codec: live.videoConfig.codec, width: live.videoConfig.width, height: live.videoConfig.height, bitrate: live.videoConfig.bitrate } : null,
+      rateMode: live.rateMode, measuredKbps: live.measuredKbps, bitrateUsed: live.bitrateUsed,
+      framesIn: live.framesIn, dropped: live.dropped, outputFps: live.outputFps,
       metaSent: live.metaSent, avcC: !!live.avcC, noConfig: live.noConfig || 0,
       wsState: live.ws && live.ws.readyState, buffered: live.ws && live.ws.bufferedAmount,
       // 分辨率排查用：源头到底多大（canvas / 轨道 / 裁剪框）
