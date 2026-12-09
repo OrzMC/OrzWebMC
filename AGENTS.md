@@ -59,6 +59,14 @@
 | `bitrate` 是**上限**不是下限（`bitrateMode:'constant'` 也不被真正执行） | 静止画面只有几百 kbps 是编码器行为，别去"修"成 CBR |
 | 目标断开要能发现（RTMP ping 探测） | 走代理时本地 socket 仍 ESTABLISHED，写成功但平台收不到 |
 
+## 2.4 直播的 7×24 现状（别重做已完成的，也别擅自做暂缓的）
+
+- **已完成**（Phase 1，2026-12-09）：队列满 → 丢到关键帧重新对齐（不断流）、前端断线指数退避自动重连
+  （复用采集轨道）、`wakeLock` 防息屏、前台提示。见 `docs/live-streaming.md` §16.5.1。
+- **暂缓**（Phase 2，维护者决定先不做）：YouTube API 断流重开播、B 站自动开播、后台标签页保活、
+  7 天 soak。做法清单在 `docs/live-streaming.md` §16.5.2，**推进前必须先问维护者**（涉及账号凭据与平台接口）。
+- 冒烟：`node scripts/live-smoke/e2e.mjs …`（出流）、`node scripts/live-smoke/resume.mjs …`（断线自愈）。
+
 ## 3. 自测清单（改完必跑）
 
 ```bash

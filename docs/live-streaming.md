@@ -333,6 +333,7 @@ ffplay -autoexit /tmp/audio-check.flv
 | 服务端转码兜底 | **不做** | 与「算力在客户端」冲突；太老的浏览器直接提示换 Chrome/Edge |
 | Phase 2：canvas 直采（画面固定走 canvas） | **已完成** | `captureCanvasStream()`；音频是可选项（勾「带上游戏声音」才弹选择框）。整页/标签页视频模式已移除（2026-12-09 简化） |
 | 平台扩充（斗鱼/虎牙/Twitch/Kick） | **不做**（维护者决定） | 先把 B 站 / YouTube 做稳；新增平台仍只需在 `ProviderCatalog` 加一条记录 |
+| **Phase 2：平台侧 7×24 保活**（YouTube API 重开播 / B 站自动开播 / 后台标签页保活 / 7 天 soak） | **暂缓（2026-12-09，维护者决定）** | Phase 1 自愈已让网络抖动不断播；这部分要凭据、要碰平台接口，风险高于收益。清单与做法见 §16.5.2，需要时照单推进 |
 | 高阶选项：WHIP/WebRTC 低延迟、组件发布到 Maven | 待做 | `publishToMavenLocal` 已可用；WHIP 需要平台支持或自建中转 |
 
 
@@ -617,14 +618,46 @@ navigator.keyboard.lock(['Escape']);   // 只锁 Esc，其它键照旧给浏览�
 为什么不是「随便丢字节」：FLV tag 边界一旦被切坏，平台解码器会失步（实测变彩条/灰块）。
 所以只能**按 tag 丢、从关键帧接上**——代价是丢几秒画面，而不是整场直播结束。
 
-### 16.5.2 仍然做不到的（Phase 2）
+### 16.5.2 Phase 2：平台侧保活（**已决定暂缓，2026-12-09**）
 
-| 限制 | 原因 | 需要什么 |
-|---|---|---|
-| **标签页切到后台会断流** | 游戏停止 `requestAnimationFrame` → canvas 不再产生帧 → 服务端 30 秒收不到数据就停 | 保持窗口在前台/不最小化（已加前台提示）；彻底解决要"无头 Chromium + kiosk"跑 |
-| YouTube 断流超时 | 平台侧 broadcast 会结束 | 持久串流密钥 + 断流窗口内重连（我们已在重连，但超时后需要 YouTube API 重新开播） |
-| B 站断流即结束 | B 站直播一旦断流就关播 | 用 B 站 API 自动重新开播（需要凭据，风险高） |
-| 7 天内存/句柄 | 未做 soak | 长跑脚本 + 定期抓 JS 堆与服务端线程/队列 |
+> 结论：Phase 1（上面 16.5.1 的三件自愈）已经让「网络抖一下」不再结束直播，先按这个用。
+> 下面这些是**真正 7×24 无人值守**还缺的部分，**维护者决定先不做**，需要时按此清单推进。
+> 触发条件：真的出现「挂着播了一夜，早上发现平台侧已经关播」。
+
+#### P2-1 标签页进后台会断流（浏览器限制，需换运行形态）
+
+- 现象：切到后台/最小化 → 游戏 `requestAnimationFrame` 停 → canvas 不产生帧 → 服务端 30 秒无数据 → `stop`。
+- 已做：前台提示 + `wakeLock` 阻止息屏。
+- 未做方案：**专用窗口/无头 Chromium + kiosk**（`--kiosk --disable-backgrounding-occluded-windows --disable-renderer-backgrounding`），
+  或者用 `Page.setWebLifecycleState('active')`（CDP）强行保活。属于"运行方式"而非代码功能，写文档 + 启动脚本即可。
+
+#### P2-2 YouTube 断流超时后自动重开播
+
+- 现象：YouTube 对断流有容忍窗口（几十秒~几分钟），超时后 broadcast 结束，重连也接不回去。
+- 需要一个 **YouTube Data API v3** 的小客户端：`liveBroadcasts.insert/list` + `liveStreams`（持久 stream key）+ `bind`，
+  在检测到「推流恢复但平台侧已结束」时重新 `transition` 到 `live`。
+- 成本：OAuth 凭据管理（refresh token）+ 配额；**不能把凭据放在浏览器**，只能服务端存。
+- 风险：中（配额、凭据安全、API 变更）。取决于维护者愿不愿意给 Google 账号授权。
+
+#### P2-3 B 站断流后自动重新开播
+
+- 现象：B 站断流即关播，重连只建立 RTMP 连接但直播间已结束。
+- 需要`开始直播`/`开播`相关的 B 站接口 + 登录态（cookie/access_key），本质是**模拟操作**。
+- 风险：**高**（非公开接口、频控、账号安全）。建议只在维护者明确需要时做，并做成可选插件、默认关闭。
+
+#### P2-4 长跑 soak（7 天）
+
+- 目标：验证浏览器 JS 堆、编码器实例、服务端线程/队列在 7 天内不增长。
+- 手段：`scripts/live-smoke/` 已有 e2e 与 resume，再补一个「重复掐断 N 次 + 每小时抓一次 `__webmcLiveDebug()` 与
+  服务端 `/live/api/sessions`，把曲线写成 CSV」的脚本；配合上一轮的 resync 计数看趋势。
+- 风险：低（纯测量），只是要占一台机器跑几天。
+
+#### P2-5 服务端会话「长跑健康度」
+
+- 现在有 30 秒健康日志（`alive: Ns Nkbps sent=… targets=[…]`）与 ping 探测，够用。
+- 若要更稳：把「重连次数/重新对齐次数/最大队列深度」也写进日志，便于事后判断是网络还是编码问题。
+
+
 
 ### 16.5.3 冒烟：断线自愈
 
