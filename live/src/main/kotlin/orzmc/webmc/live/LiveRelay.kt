@@ -47,6 +47,25 @@ class LiveRelay(
     @Volatile
     var metricsExtra: (() -> Map<String, Any?>)? = null
 
+    /**
+     * 前端资源的构建号（内容哈希）。
+     *
+     * 用途：服务端升级后，**还开着的旧页面**能自己发现「我加载的 JS 已经过时」并提示刷新。
+     * 只做提示、不自动刷新 —— 正在推流时刷新会把直播打断。
+     */
+    val buildId: String by lazy {
+        runCatching {
+            val text = buildString {
+                append(read("live.js"))
+                append(read("live.css"))
+                append(read("live-dialog.html")).append(read("live-button.html"))
+            }
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(text.toByteArray(Charsets.UTF_8))
+            digest.take(6).joinToString("") { "%02x".format(it) }
+        }.getOrElse { "unknown" }
+    }
+
     val enabled: Boolean get() = config.enabled
 
     fun install(app: Application) {
@@ -156,6 +175,7 @@ class LiveRelay(
             },
             maxSessions = config.maxSessions,
             requireToken = true,
+            build = buildId,
         )
         return json.encodeToString(LiveClientConfig.serializer(), clientConfig)
     }
@@ -210,6 +230,8 @@ internal data class LiveClientConfig(
     val assetBase: String = "/live/assets",
     /** 前端是否需要带 X-Live-Token。 */
     val requireToken: Boolean = true,
+    /** 前端资源构建号（内容哈希）；服务端升级后旧页面据此提示刷新。 */
+    val build: String = "",
 )
 
 @Serializable

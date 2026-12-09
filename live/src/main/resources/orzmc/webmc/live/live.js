@@ -876,6 +876,9 @@
     }
 
     /* ---- 环境（报 issue 时需要） ---- */
+    lines.push(diagPad('前端', 8) + 'build ' + (cfg.build || '?')
+      + (window.__webmcLiveServerBuild && window.__webmcLiveServerBuild !== cfg.build
+        ? ' ← 服务端已更新为 ' + window.__webmcLiveServerBuild + '，刷新后生效' : ''));
     lines.push(diagPad('UA', 8) + (navigator.userAgent || '').slice(0, 110));
     return lines.join('\n');
   }
@@ -1234,6 +1237,15 @@
       if (typeof event.data !== 'string') return;
       var stats;
       try { stats = JSON.parse(event.data); } catch (e) { return; }
+      if (stats.type === 'build') {
+        // 服务端升级过、而本页面还是旧 JS：提示刷新（不自动刷新 —— 正在推流时刷新会断流）
+        window.__webmcLiveServerBuild = stats.build || window.__webmcLiveServerBuild;
+        if (stats.build && cfg.build && stats.build !== cfg.build) {
+          report('outdated', '页面 JS ' + cfg.build + ' / 服务端 ' + stats.build);
+          setMessage('直播组件已更新（服务端重启过）。建议停播后刷新页面，新功能才会生效', true);
+        }
+        return;
+      }
       if (stats.type === 'ready' || stats.state === 'live') startPump();
       onStats(stats);
     };
