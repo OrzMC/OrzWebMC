@@ -1,11 +1,20 @@
 services:
   webmc:
     build: .
-    # 也可用发布镜像：image: ghcr.io/orzmc/orzmc-webmc:0.1.3
-    image: orzmc-webmc:0.1.3
+    # 也可用发布镜像：image: ghcr.io/orzmc/orzmc-webmc:0.2.0
+    image: orzmc-webmc:0.2.0
     restart: unless-stopped
+    # docker 自己也存一份 stdout 日志（docker logs 看的那个）。默认 json-file 驱动**没有大小上限**，
+    # 7×24 跑下去光这一份就能把磁盘吃满，所以这里显式限制；应用内还有一份带轮换的文件日志。
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
-      - "127.0.0.1:8300:8300"   # 只给反代；不要直接暴露公网
+      - "127.0.0.1:8300:8300"   # 本机用：只绑回环，不暴露到局域网/公网
+      # 局域网/手机访问时改成下一行，并在防火墙放行 8300：
+      # - "8300:8300"
     volumes:
       - ./webmc-data:/data
     environment:
@@ -16,6 +25,25 @@ services:
       # WEBMC_ACCESS_TOKEN: "change-me"
       # 可选：默认版本（否则用数据目录里排序最后的版本）
       # WEBMC_DEFAULT_VERSION: "26.3"
+      # ---- 直播（可选，不配则不注册任何直播路由/按钮）----
+      # 推流控制令牌：配了它就自动启用直播；也可复用上面的 WEBMC_ACCESS_TOKEN
+      # WEBMC_STREAM_TOKEN: "change-me-live"
+      # 显式开关：auto（默认，有令牌才开） / 1 / 0
+      # WEBMC_LIVE_ENABLED: "auto"
+      # 只开某些平台：bilibili,youtube（默认全部）
+      # WEBMC_LIVE_PROVIDERS: "bilibili,youtube"
+      # 允许推流的主机白名单（防 SSRF，逗号分隔，支持 *.example.com）
+      # WEBMC_STREAM_ALLOWED_HOSTS: "live-push.bilivideo.com,*.bilivideo.com,a.rtmp.youtube.com,a.rtmps.youtube.com"
+      # 日志目录（按天 + 10MB 滚动，保留 30 天）；7×24 长跑必须落在卷上，否则容器一重建就没现场
+      WEBMC_LOG_DIR: "/data/logs"
+      # 推流队列预算（MB，默认 8 ≈ 6.8Mbps 下 9 秒抖动容忍）
+      # WEBMC_STREAM_QUEUE_MB: "8"
+      # 并发上限 / 画质上限
+      # WEBMC_STREAM_MAX_SESSIONS: "2"
+      # 同一来源 IP 的并发上限（默认 1；多个主播在同一 NAT 后面时调大）
+      # WEBMC_STREAM_MAX_SESSIONS_PER_IP: "1"
+      # WEBMC_STREAM_MAX_HEIGHT: "1080"
+      # WEBMC_STREAM_MAX_BITRATE: "8000"
 
 # 数据目录（用户自己放客户端，镜像不含客户端本体）：
 #   webmc-data/versions/26.3/client.html

@@ -1,0 +1,87 @@
+/* ============================================================
+ * webmc live 前端样式（工具栏按钮 / 开播弹窗 / 本地预览窗口）
+ * 类名统一 .live- 前缀，避免与宿主页面样式冲突。
+ * ============================================================ */
+
+/* ---------------------------------------- 工具栏按钮 */
+.live-launch{position:relative;padding-left:20px;color:#ffc9c9;border-color:#4a2a2f;background:#221519}
+.live-launch:before{content:"";position:absolute;left:9px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px rgba(239,68,68,.8)}
+.live-launch:hover{border-color:#7a3b42;background:#2f1b20;color:#fff}
+.live-launch.live-on{color:#fff;border-color:#7a3b42;background:#3a1a1f}
+.live-launch.live-on:before{animation:live-pulse 1.4s ease-in-out infinite}
+@keyframes live-pulse{0%,100%{opacity:1;box-shadow:0 0 8px rgba(239,68,68,.9)}50%{opacity:.45;box-shadow:0 0 2px rgba(239,68,68,.3)}}
+
+/* ---------------------------------------- 开播弹窗 */
+.live-dialog{width:min(440px,calc(100vw - 24px));max-height:min(560px,calc(100vh - 24px));padding:0;border:1px solid #2f3342;border-radius:16px;background:#12141c;color:#f4f4f5;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+.live-dialog::backdrop{background:rgba(3,4,8,.66);backdrop-filter:blur(3px)}
+.live-dialog form{display:flex;flex-direction:column;margin:0}
+.live-dialog [hidden]{display:none !important}
+.live-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid #242836}
+.live-head h2{margin:0;font-size:15px;letter-spacing:-.01em}
+.live-close{width:28px;height:28px;border:1px solid transparent;border-radius:8px;background:transparent;color:#9ca3af;font-size:20px;line-height:1;cursor:pointer}
+.live-close:hover{background:#222633;color:#fff}
+.live-body{display:flex;flex-direction:column;gap:10px;padding:14px 16px 12px}
+.live-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.live-field>span{font-size:12px;font-weight:600;color:#9ca3af}
+.live-field small{font-size:11px;color:#6f7787;line-height:1.5}
+.live-field input,.live-field select{width:100%;height:38px;padding:0 10px;border:1px solid #343949;border-radius:9px;background:#0d0f15;color:#f4f4f5;font:inherit;font-size:13px;outline:none}
+.live-field input:focus,.live-field select:focus{border-color:#8b5cf6;box-shadow:0 0 0 3px rgba(139,92,246,.16)}
+.live-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.live-grid-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.live-summary{margin:0;font-size:11px;line-height:1.5;color:#8b93a5;font-variant-numeric:tabular-nums}
+.live-summary-warn{color:#fbbf24}
+.live-checks{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:#b6bcc9}
+.live-checks label{display:flex;align-items:center;gap:6px;cursor:pointer}
+.live-tip{margin-left:auto;font-size:11px;color:#6b7280;cursor:help}
+.live-message{margin:0;min-height:17px;font-size:12px;color:#c4b5fd;word-break:break-word}
+.live-message.error{color:#fca5a5}
+.live-warn{margin:0;font-size:11px;line-height:1.6;color:#6f7787}
+.live-foot{display:flex;justify-content:flex-end;gap:8px;padding:10px 16px;border-top:1px solid #242836}
+.live-foot .live-btn{height:34px}
+.live-auto{margin:0;padding:8px 10px;border:1px solid #2a2f3d;border-radius:9px;background:#0d1017;color:#a9b1c1;font-size:12px;line-height:1.5}
+
+/* 下拉框：自绘箭头、右内边距足够、长文本省略 */
+.live-field select{
+  appearance:none;-webkit-appearance:none;
+  padding:0 36px 0 12px;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path d='M1 1.5L6 6.5L11 1.5' fill='none' stroke='%238b93a5' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  background-repeat:no-repeat;
+  background-position:right 12px center;
+  background-size:12px 8px;
+  text-overflow:ellipsis;
+}
+.live-field select:hover{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path d='M1 1.5L6 6.5L11 1.5' fill='none' stroke='%23c9d0dd' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>")}
+/* 「标签 + 控件」同行，控件按内容收窄，避免整行拉满只剩空白 */
+@media (max-width:520px){.live-grid-2{grid-template-columns:1fr}}
+
+/* ---------------------------------------- 推流中悬浮条 */
+.live-fab{position:fixed;top:12px;right:12px;z-index:40;display:flex;align-items:center;gap:8px;height:34px;padding:0 6px 0 11px;border:1px solid #7a3b42;border-radius:99px;background:rgba(45,18,23,.94);color:#fff;font:600 12px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;box-shadow:0 12px 32px rgba(0,0,0,.45);backdrop-filter:blur(8px)}
+.live-fab[hidden]{display:none}
+.live-dot{width:7px;height:7px;border-radius:50%;background:#ef4444;box-shadow:0 0 10px rgba(239,68,68,.9);animation:live-pulse 1.4s ease-in-out infinite}
+.live-fab button{height:24px;padding:0 9px;border:1px solid #8a4a52;border-radius:99px;background:#5a2027;color:#fff;font:inherit;font-size:11px;cursor:pointer}
+.live-fab button:hover{background:#732b33}
+
+/* ---- 诊断浮层（按钮打开）：不用开 DevTools 也能看分辨率/视口信息 ---- */
+.live-diag{position:fixed;left:12px;top:12px;z-index:60;width:min(460px,calc(100vw - 24px));border:1px solid #3a3f52;border-radius:12px;background:rgba(8,10,16,.96);color:#e5e7eb;box-shadow:0 20px 60px rgba(0,0,0,.6);font:12px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+.live-diag[hidden]{display:none}
+.live-diag-head{display:flex;align-items:center;gap:8px;padding:7px 8px 7px 11px;border-bottom:1px solid #242836;color:#c4b5fd;font-weight:600;font-size:11px}
+.live-diag-head span{flex:1}
+.live-diag-head button{height:22px;padding:0 8px;border:1px solid #3a3f52;border-radius:6px;background:#191d29;color:#d7dae2;font:inherit;font-size:11px;cursor:pointer}
+.live-diag-head button:hover{background:#242a3a;color:#fff}
+.live-diag pre{margin:0;padding:9px 11px 11px;font:11px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;color:#cfd6e4;white-space:pre-wrap;word-break:break-word;max-height:60vh;overflow:auto}
+.live-diag .k{color:#8b93a5}
+
+.live-foot .live-grow-left{margin-right:auto}
+
+/* ---- 全屏时顶部工具栏会盖住游戏：几秒不动鼠标就淡出，动一下再出来（与是否推流无关）。
+       小窗状态下工具栏在画面上方、不遮挡游戏，保持常显。
+       选择器只依赖「本模块自己加的类」和 body 上的状态类，不再假设宿主叫什么。 ---- */
+body.live-full .live-bar{opacity:0;pointer-events:none;transition:opacity .35s ease}
+body.live-full .live-bar.live-show{opacity:1;pointer-events:auto}
+
+/* ---- 推流中：顶部工具栏的「直播」按钮收起来（开播/停播都走右上角悬浮条） ---- */
+body.live-streaming .live-launch{display:none}
+
+.live-diag-thumb-wrap{padding:0 11px 11px;display:flex;flex-direction:column;gap:4px}
+.live-diag-thumb-wrap canvas{width:100%;height:auto;border:1px solid #2f3342;border-radius:6px;background:#000;display:block}
+.live-diag-thumb-wrap span{font-size:10px;color:#6f7787}

@@ -1,10 +1,35 @@
 <configuration>
+    <!-- 控制台（docker logs 用）+ 文件（7×24 长跑取证用）。
+         轮换策略：按天 + 单文件超限切割，超过保留天数或总量上限的老文件自动删除。
+         所有参数都可用环境变量覆盖；**默认值要和 LiveLogging.kt 里的保持一致**（启动时会打印生效值）。 -->
+    <property name="LOG_DIR" value="${WEBMC_LOG_DIR:-logs}"/>
+    <property name="LOG_MAX_FILE" value="${WEBMC_LOG_MAX_FILE:-10MB}"/>
+    <property name="LOG_MAX_DAYS" value="${WEBMC_LOG_MAX_DAYS:-14}"/>
+    <property name="LOG_TOTAL" value="${WEBMC_LOG_TOTAL:-100MB}"/>
+
     <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
             <pattern>%d{HH:mm:ss.SSS} %-5level %logger{36} - %msg%n</pattern>
         </encoder>
     </appender>
+
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_DIR}/webmc.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <!-- 每天一个文件；当天超过 LOG_MAX_FILE 就再切一个 .1/.2… -->
+            <fileNamePattern>${LOG_DIR}/webmc.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+            <maxFileSize>${LOG_MAX_FILE}</maxFileSize>
+            <maxHistory>${LOG_MAX_DAYS}</maxHistory>
+            <!-- 硬上限：所有历史日志加起来不超过这个大小，超了从最老的删（磁盘不会堆满） -->
+            <totalSizeCap>${LOG_TOTAL}</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
     <root level="INFO">
         <appender-ref ref="STDOUT"/>
+        <appender-ref ref="FILE"/>
     </root>
 </configuration>
