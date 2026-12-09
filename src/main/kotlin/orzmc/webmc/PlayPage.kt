@@ -131,12 +131,14 @@ internal object PlayPage {
               // 全屏 = CSS 铺满 + 真全屏（Fullscreen API）：
               // 只有真全屏才能让浏览器把自己的标签栏/任务栏让出来，视口高度才会到 1080，
               // 游戏 canvas 跟着变大 → 推流才能升到 1080p，画面比例也才是 16:9。
-              sizeButton.addEventListener('click',function(){
-                var full=!shell.classList.contains('full');
+              // 抽成 window.__webmcPlay.setFull()：直播间（live 模块）要用同一条路径，
+              // 不再自己改宿主的 class / 按钮文案。
+              function setFull(full){
+                full=!!full;
                 shell.classList.toggle('full',full);
                 sizeButton.textContent=full?'小窗':'全屏';
                 sizeButton.setAttribute('aria-pressed',String(full));
-                // 用 documentElement 而不是 shell：直播间悬浮条/预览面板在 shell 外面，
+                // 用 documentElement 而不是 shell：直播间悬浮条在 shell 外面，
                 // 只让 shell 进全屏会把它们藏掉。整页全屏 = 相当于按 F11，视口高度才到 1080。
                 try{
                   if(full&&document.documentElement.requestFullscreen){
@@ -150,6 +152,13 @@ internal object PlayPage {
                   }
                 }catch(e){console.warn('[webmc-play] fullscreen threw:',e&&e.message);}
                 focusGame();
+              }
+              window.__webmcPlay={
+                setFull:setFull,
+                isFull:function(){return shell.classList.contains('full');}
+              };
+              sizeButton.addEventListener('click',function(){
+                setFull(!shell.classList.contains('full'));
               });
               reloadButton.addEventListener('click',function(){
                 beginLoad();

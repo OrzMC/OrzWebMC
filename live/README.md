@@ -59,6 +59,8 @@ val sessions2 = SessionManager(cfg, ProviderCatalog.default(cfg)) { target -> My
 - 配置里 `iframeSelector` 指定「游戏 iframe」，默认 `#game`：画面固定取同源 iframe 里的 canvas。
   （`shellSelector` 现在只用于播放壳整页全屏，不再参与采集。）
 - 前端资源是内联注入的 `<style>/<script>`，宿主只需要在播放壳里放好按钮/弹窗的插入位置。
+- 宿主可选提供 `window.__webmcPlay.setFull(true|false)`：直播间要用「整页全屏」时会优先调它
+  （宿主自己管 `.full` 类与按钮文案），没有就走内部的退化实现。
 - `window.__webmcLiveDebug()` 是排障钩子（推流中返回状态、字节数、编码器/序列头状态）。
 
 ## 冒烟脚本

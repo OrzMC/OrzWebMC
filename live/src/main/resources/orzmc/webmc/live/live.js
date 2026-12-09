@@ -630,16 +630,16 @@
    */
   function requestPageFullscreen(silent) {
     if (document.fullscreenElement) return;
-    var shellEl = document.querySelector(cfg.shellSelector || '#shell');
-    var sizeBtn = document.getElementById('size');
-    if (shellEl && !shellEl.classList.contains('full')) {
-      shellEl.classList.add('full');
-      if (sizeBtn) {
-        sizeBtn.textContent = '小窗';
-        sizeBtn.setAttribute('aria-pressed', 'true');
-      }
-    }
+    var host = window.__webmcPlay;
     try {
+      if (host && typeof host.setFull === 'function') {
+        // 宿主负责切 .full + 请求整页全屏 + 按钮文案，见 PlayPage.setFull()
+        host.setFull(true);
+        return;
+      }
+      // 退化路径：没有宿主 API 的页面（例如单独嵌入）
+      var shellEl = document.querySelector(cfg.shellSelector || '#shell');
+      if (shellEl) shellEl.classList.add('full');
       var p = document.documentElement.requestFullscreen ? document.documentElement.requestFullscreen() : null;
       if (p && p.catch) {
         p.catch(function (e) { if (!silent) console.warn('[webmc-live] fullscreen denied:', e && e.message); });
