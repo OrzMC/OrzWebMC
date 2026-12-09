@@ -158,6 +158,7 @@ class LiveSession internal constructor(
      */
     fun feed(bytes: ByteArray) {
         if (state == SessionState.FAILED || state == SessionState.STOPPED) return
+        paceBytes.addAndGet(bytes.size.toLong())   // 配速的参考速率：输入侧
         val total = queuedBytes.addAndGet(bytes.size)
         if (total > config.queueBytes || queue.remainingCapacity() == 0) {
             queuedBytes.updateAndGet { (it - bytes.size).coerceAtLeast(0) }
@@ -404,8 +405,10 @@ class LiveSession internal constructor(
 
     /* ---------------- 发送端匀速（token bucket） ---------------- */
 
-    // 最近窗口的发送速率（字节/秒），用于自适应配速
+    // 最近窗口「浏览器灌进来的」字节数（用于自适应配速）。
+    // 必须用输入速率而不是发送速率：否则「我放慢 → 观测速率变低 → 放得更慢」会自我限速。
     private val paceBytes = java.util.concurrent.atomic.AtomicLong()
+    private val paceLock = Any()
 
     @Volatile
     private var paceRate = 0.0        // 平滑后的速率（B/s）
@@ -424,13 +427,14 @@ class LiveSession internal constructor(
     private fun pace(bytes: Int) {
         if (!config.pace) return
         val now = System.currentTimeMillis()
-        paceBytes.addAndGet(bytes.toLong())
-        val elapsed = now - paceWindowAt
-        if (elapsed >= 1000) {
-            val observed = paceBytes.getAndSet(0) * 1000.0 / elapsed
-            // 指数平滑，避免被单个关键帧带偏
-            paceRate = if (paceRate <= 0) observed else paceRate * 0.7 + observed * 0.3
-            paceWindowAt = now
+        synchronized(paceLock) {
+            val elapsed = now - paceWindowAt
+            if (elapsed >= 1000) {
+                val observed = paceBytes.getAndSet(0) * 1000.0 / elapsed
+                // 指数平滑，避免被单个关键帧带偏
+                paceRate = if (paceRate <= 0) observed else paceRate * 0.7 + observed * 0.3
+                paceWindowAt = now
+            }
         }
         // 还没有足够样本时按目标码率兜底（否则第一秒会被卡住）
         val rate = (if (paceRate > 0) paceRate else bitrateKbps * 1000.0 / 8.0) * 1.25
