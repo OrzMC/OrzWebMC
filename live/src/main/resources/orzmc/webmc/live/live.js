@@ -837,7 +837,7 @@
         + ' · 编码队列 ' + queue
         + (live.chunks ? ' · ' + (live.chunkBytes / live.chunks / 1024).toFixed(1) + ' KB/帧' : '')
         + (live.keyChunks
-          ? ' · 关键帧 ' + live.keyChunks + ' 个（间隔 ' + Math.round(KEYFRAME_INTERVAL_US / 1000) + 's）/'
+          ? ' · 关键帧 ' + live.keyChunks + ' 个（间隔 ' + Math.round(KEYFRAME_INTERVAL_US / 1e6) + 's）/'
             + Math.round((live.maxChunk || 0) / 1024) + ' KB 最大'
             + '（均值 ' + Math.round((live.chunkBytes / live.chunks) / 1024 * 10) / 10 + ' KB，比值 '
             + ((live.maxChunk || 0) / ((live.chunkBytes / live.chunks) || 1)).toFixed(0) + '×）'
