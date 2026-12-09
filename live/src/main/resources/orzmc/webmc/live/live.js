@@ -356,6 +356,12 @@
   /** 悬浮条提示：视口不够高（浏览器标签栏/共享提示条在吃空间）时告诉用户怎么升档。 */
   function updateFabTitle(tag, kbps) {
     if (!fab) return;
+    if (live && live.tierChangePending) {
+      fab.title = '画面现在是 ' + live.tierChangePending.width + '×' + live.tierChangePending.height
+        + '，按这个尺寸应该推 ' + live.tierChangePending.height + 'p。'
+        + '平台不允许中途改分辨率（会花屏），点右侧按钮重开一场即可';
+      return;
+    }
     var shortViewport = window.innerHeight < 864 && !document.fullscreenElement;
     fab.title = shortViewport
       ? '当前视口 ' + window.innerWidth + '×' + window.innerHeight
@@ -1292,6 +1298,32 @@
 
   /* --------------------------------------------------------------- 推流 */
 
+  // 上一次开播用的参数：弹窗里的密钥用完即清（不留 DOM），重开播要用这份副本。
+  var lastStartParams = null;
+
+  /**
+   * 等服务端把上一个会话放掉再重开：limit 是「同一来源最多 N 路」，
+   * 停流到服务端清理有几百毫秒延迟，立刻重开会收到「同一来源的推流数已达上限」。
+   */
+  function waitSessionsCleared(done) {
+    var tries = 0;
+    (function poll() {
+      if (tries++ > 15) { done(); return; }      // 约 6 秒后放弃等待，让 start() 自己报错
+      api('/live/api/sessions').then(function (data) {
+        var n = data && data.sessions ? data.sessions.length : 0;
+        if (!n) { done(); return; }
+        setTimeout(poll, 400);
+      }).catch(function () { setTimeout(poll, 400); });
+    })();
+  }
+
+  /** 校验失败时把弹窗重新打开，否则 setMessage 写在关着的弹窗里，用户看不到原因。 */
+  function ensureDialogOpen() {
+    try {
+      if (dialog && !dialog.open && dialog.showModal) dialog.showModal();
+    } catch (e) { }
+  }
+
   /**
    * 整页全屏（等价 F11）。必须在用户点击的手势里同步调用，否则浏览器会拒绝。
    * 顺手把播放壳切到 .full，否则全屏了壳还是 1180×820、游戏画面不会变大。
@@ -1324,6 +1356,7 @@
     var key = inputKey.value.trim();
     if (!key) {
       setMessage(mainProvider.keyLabel + '不能为空', true);
+      ensureDialogOpen();
       return;
     }
     var extraTargets = [];
@@ -1332,6 +1365,7 @@
       var key2 = inputKey2 ? inputKey2.value.trim() : '';
       if (!key2) {
         setMessage('第二个平台（' + secondProvider.name + '）的' + secondProvider.keyLabel + '不能为空，或把第二平台改成「不推」', true);
+        ensureDialogOpen();
         return;
       }
       extraTargets.push({ provider: secondProvider.id, key: key2 });
@@ -1366,6 +1400,13 @@
           audio: wantAudio
         })
       });
+      lastStartParams = {
+        mode: selectMode.value,
+        provider: mainProvider.id,
+        key: key,
+        provider2: providers.length > 1 ? providers[1].id : '',
+        key2: (inputKey2 && providers.length > 1) ? inputKey2.value.trim() : ''
+      };
       inputKey.value = '';
       if (inputKey2) inputKey2.value = '';
 
@@ -1434,6 +1475,7 @@
       }
       startButton.disabled = false;
       setMessage(errorText(e), true);
+      ensureDialogOpen();
       if (live) stop('启动失败');
     }
   }
@@ -1501,7 +1543,8 @@
       asc: null,
       lastKeyTs: -1e9,
       stopReason: null,
-      timer: 0
+      timer: 0,
+      tierChangePending: null
     };
     syncPreviewMode();          // 开播 → 预览自动从「仅采集」切到「编码后画质」
 
@@ -1638,6 +1681,12 @@
     var videoTrack = state.stream.getVideoTracks()[0];
 
     var reconfiguring = false;
+    /**
+     * 中途改分辨率 = 换 SPS/PPS + 关键帧。YouTube / B 站的转码链路对此很敏感：
+     * 实测 1080p → 720p 之后播放端直接变成彩条 + 灰块的失步画面（整场废掉）。
+     * 所以默认**整场固定分辨率**，源尺寸变了只提示并给出「重开」按钮。
+     */
+    var MID_STREAM_RESIZE = false;
 
     /**
      * 画面尺寸变化（例如用户把游戏全屏）时，按新尺寸重新选档并重配编码器。
@@ -1655,7 +1704,19 @@
       var aspectNow = width / height;
       var aspectNew = desired.width / desired.height;
       var aspectChanged = Math.abs(aspectNow - aspectNew) / aspectNew > 0.02;
-      if (desired.height === height && !aspectChanged) return;
+      if (desired.height === height && !aspectChanged) {
+        if (live && live.tierChangePending) live.tierChangePending = null;
+        return;
+      }
+      if (!MID_STREAM_RESIZE) {
+        // 只挂一个「待重开」标记，悬浮条会出现「重开」按钮
+        if (live && (!live.tierChangePending || live.tierChangePending.height !== desired.height)) {
+          live.tierChangePending = { width: desired.width, height: desired.height };
+          console.info('[webmc-live] 源尺寸变化 → 现在应推 ' + desired.height + 'p；'
+            + '中途改分辨率会让平台解码失步，请点悬浮条「重开」');
+        }
+        return;
+      }
       // 只在明显变化时动（升档，或降两档以上），避免抖
       if (desired.height < height && (height - desired.height) < 360) return;
       reconfiguring = true;
@@ -1874,6 +1935,10 @@
       live.state = 'live';
       fabText.textContent = (live.encodeTag ? live.encodeTag + ' · ' : '') + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps';
       if (fabFull) fabFull.hidden = !!document.fullscreenElement;
+      if (fabRestart) {
+        fabRestart.hidden = !live.tierChangePending;
+        if (live.tierChangePending) fabRestart.textContent = '用 ' + live.tierChangePending.height + 'p 重开';
+      }
       updateFabTitle(live.encodeTag, stats.kbps);
       setMessage('推流中：' + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps');
     } else if (stats.state === 'failed') {
@@ -1974,6 +2039,33 @@
   // 强制加一条「正在共享此标签页」的条子；这时只能靠用户再点一次（点击手势才允许全屏）。
   var fabFull = document.getElementById('live-fab-full');
   if (fabFull) fabFull.addEventListener('click', function () { requestPageFullscreen(); });
+  // 源尺寸变了（比如刚进了全屏）→ 允许一键按新档位重开一场
+  var fabRestart = document.getElementById('live-fab-restart');
+  if (fabRestart) {
+    fabRestart.addEventListener('click', function () {
+      var params = lastStartParams;
+      if (!params) { ensureDialogOpen(); return; }
+      var tag = (live && live.tierChangePending) ? live.tierChangePending.height + 'p' : '';
+      // 把参数写回弹窗控件，start() 才能照常走校验
+      try {
+        selectMode.value = params.mode;
+        selectMode.dispatchEvent(new Event('change'));
+        selectProvider.value = params.provider;
+        selectProvider.dispatchEvent(new Event('change'));
+        if (selectProvider2) {
+          selectProvider2.value = params.provider2 || '';
+          selectProvider2.dispatchEvent(new Event('change'));
+        }
+      } catch (e) { }
+      inputKey.value = params.key || '';
+      if (inputKey2) inputKey2.value = params.key2 || '';
+      stop('按新分辨率重开');
+      waitSessionsCleared(function () {
+        start();
+        if (tag) setMessage('已按 ' + tag + ' 重新开播');
+      });
+    });
+  }
   dialog.addEventListener('cancel', function (event) { event.preventDefault(); closeDialog(); });
   window.addEventListener('beforeunload', function (event) {
     if (!live) return;
