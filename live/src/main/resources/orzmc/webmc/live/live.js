@@ -970,6 +970,12 @@
     savePreviewGeo();
   });
   document.addEventListener('fullscreenchange', function () {
+    // 进/退全屏会改变焦点归属，键盘会落到外层文档上 → 游戏收不到按键
+    setTimeout(focusGame, 0);
+    if (live && !document.fullscreenElement) {
+      console.info('[webmc-live] 已退出全屏（Esc）；画面会等比缩放并留黑边，档位不变，'
+        + '想恢复满屏请点悬浮条「全屏」或按 F11');
+    }
     if (previewFull) previewFull.textContent = previewMaxed() ? '⤡' : '⤢';
     if (!previewMaxed()) {
       restoreShellAfterPreview();
@@ -1709,11 +1715,15 @@
         return;
       }
       if (!MID_STREAM_RESIZE) {
-        // 只挂一个「待重开」标记，悬浮条会出现「重开」按钮
-        if (live && (!live.tierChangePending || live.tierChangePending.height !== desired.height)) {
-          live.tierChangePending = { width: desired.width, height: desired.height };
-          console.info('[webmc-live] 源尺寸变化 → 现在应推 ' + desired.height + 'p；'
-            + '中途改分辨率会让平台解码失步，请点悬浮条「重开」');
+        // 只有「变大」才提示重开（升档有意义）；变小就保持原档 + 等比缩放留黑边（Esc 退出全屏属于这种）
+        if (desired.height > height) {
+          if (live && (!live.tierChangePending || live.tierChangePending.height !== desired.height)) {
+            live.tierChangePending = { width: desired.width, height: desired.height };
+            console.info('[webmc-live] 源变大 → 现在可推 ' + desired.height + 'p；'
+              + '中途改分辨率会让平台解码失步，请点悬浮条「重开」');
+          }
+        } else if (live && live.tierChangePending) {
+          live.tierChangePending = null;
         }
         return;
       }
@@ -1840,7 +1850,16 @@
             state.ctx.drawImage(source, rect.x, rect.y,
               Math.max(2, rect.width), Math.max(2, rect.height), dX, dY, dW, dH);
           } else {
-            state.ctx.drawImage(source, 0, 0, width, height);
+            // 源尺寸 ≠ 编码尺寸（Esc 退出全屏 / 改窗口）时等比缩放 + 上下黑边，
+            // 不要直接拉伸，否则画面会被压扁。
+            var fit = Math.min(width / source.width, height / source.height);
+            var fW = Math.max(2, Math.round(source.width * fit));
+            var fH = Math.max(2, Math.round(source.height * fit));
+            var fx = Math.round((width - fW) / 2);
+            var fy = Math.round((height - fH) / 2);
+            state.ctx.fillStyle = '#000';
+            state.ctx.fillRect(0, 0, width, height);
+            state.ctx.drawImage(source, fx, fy, fW, fH);
           }
           target = new VideoFrame(state.canvas, { timestamp: timestamp });
           source.close();
@@ -1932,6 +1951,8 @@
   function onStats(stats) {
     if (!live || stats.id !== live.id) return;
     if (stats.state === 'live') {
+      // 刚开流：共享选择框 / 全屏都抢过焦点，把键盘还给客户端，否则游戏收不到按键
+      if (live.state !== 'live') setTimeout(focusGame, 0);
       live.state = 'live';
       fabText.textContent = (live.encodeTag ? live.encodeTag + ' · ' : '') + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps';
       if (fabFull) fabFull.hidden = !!document.fullscreenElement;
@@ -2038,7 +2059,7 @@
   // 屏幕共享的「允许共享此标签页」弹框会让浏览器退出全屏，而之后浏览器又在页面顶部
   // 强制加一条「正在共享此标签页」的条子；这时只能靠用户再点一次（点击手势才允许全屏）。
   var fabFull = document.getElementById('live-fab-full');
-  if (fabFull) fabFull.addEventListener('click', function () { requestPageFullscreen(); });
+  if (fabFull) fabFull.addEventListener('click', function () { requestPageFullscreen(); focusGame(); });
   // 源尺寸变了（比如刚进了全屏）→ 允许一键按新档位重开一场
   var fabRestart = document.getElementById('live-fab-restart');
   if (fabRestart) {
@@ -2064,6 +2085,7 @@
         start();
         if (tag) setMessage('已按 ' + tag + ' 重新开播');
       });
+      focusGame();
     });
   }
   dialog.addEventListener('cancel', function (event) { event.preventDefault(); closeDialog(); });
