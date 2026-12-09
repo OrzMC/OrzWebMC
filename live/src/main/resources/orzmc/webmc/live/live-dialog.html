@@ -31,7 +31,6 @@
 
       <div class="live-checks">
         <label><input type="checkbox" id="live-audio" checked> 带上游戏声音</label>
-        <span class="live-tip" title="开播后按 Ctrl+Alt+D 查看视口 / 游戏画布 / 实际编码参数等诊断信息">Ctrl+Alt+D 诊断</span>
       </div>
       <p id="live-message" class="live-message" role="status" aria-live="polite"></p>
     </div>
@@ -44,7 +43,7 @@
 </dialog>
 <div id="live-diag" class="live-diag" hidden>
   <header class="live-diag-head">
-    <span>直播诊断（Ctrl+Alt+D 开关）</span>
+    <span>直播诊断</span>
     <button type="button" id="live-diag-copy" title="复制到剪贴板">复制</button>
     <button type="button" id="live-diag-close" title="关闭">×</button>
   </header>
@@ -53,7 +52,7 @@
 <div id="live-fab" class="live-fab" hidden>
   <span class="live-dot" aria-hidden="true"></span>
   <span id="live-fab-text">直播中</span>
-  <button type="button" id="live-fab-diag" title="打开诊断信息（也可按 Ctrl+Alt+D）">诊断</button>
+  <button type="button" id="live-fab-diag" title="打开诊断信息">诊断</button>
   <button type="button" id="live-fab-action" hidden>全屏</button>
   <button type="button" id="live-fab-stop">停止</button>
 </div>

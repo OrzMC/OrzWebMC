@@ -281,22 +281,6 @@
     try { frame.contentWindow.focus(); } catch (e) { try { frame.focus(); } catch (e2) {} }
   }
 
-  function attachFrameHotkeys() {
-    try {
-      var doc = frame && (frame.contentDocument || (frame.contentWindow && frame.contentWindow.document));
-      if (doc && !doc.__webmcLiveHotkeys) {
-        doc.__webmcLiveHotkeys = 1;
-        doc.addEventListener('keydown', diagHotkey, true);
-      }
-    } catch (e) { /* 跨域就只保留顶层快捷键 */ }
-  }
-
-  window.addEventListener('keydown', diagHotkey, true);
-  if (frame) {
-    frame.addEventListener('load', attachFrameHotkeys);
-    attachFrameHotkeys();
-  }
-
   document.addEventListener('fullscreenchange', function () {
     // 进/退全屏会改变焦点归属，键盘会落到外层文档上 → 游戏收不到按键
     setTimeout(focusGame, 0);
@@ -518,7 +502,7 @@
     return data.length > 7 && data[0] === 0xFF && (data[1] & 0xF0) === 0xF0;
   }
 
-  /* ------------------------------------------- 诊断浮层（Ctrl+Alt+D） */
+  /* ------------------------------------------- 诊断浮层（只从按钮打开） */
 
   // 用户机器上不方便开 DevTools（一开就改变视口尺寸），所以把关键数据直接画在页面上。
   var diagPanel = document.getElementById('live-diag');
@@ -631,15 +615,6 @@
     });
   }
   setInterval(refreshDiag, 1000);
-
-  /** Ctrl+Alt+D 开关诊断浮层（同时挂在顶层和游戏 iframe 上）。 */
-  function diagHotkey(e) {
-    if (e.ctrlKey && e.altKey && (e.code === 'KeyD' || e.key === 'D' || e.key === 'd')) {
-      e.preventDefault();
-      e.stopPropagation();
-      toggleDiag();
-    }
-  }
 
   /* --------------------------------------------------------------- 推流 */
 
