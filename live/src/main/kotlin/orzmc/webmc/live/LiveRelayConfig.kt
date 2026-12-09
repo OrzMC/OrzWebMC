@@ -33,6 +33,15 @@ data class LiveRelayConfig(
      * （见 LiveSession.requestResync）。8 MB ≈ 6.8 Mbps 下 9 秒的抖动容忍。
      */
     val queueBytes: Int = 8 * 1024 * 1024,
+    /**
+     * 是否把浏览器给的**突发摊平**再发给平台（token bucket）。
+     *
+     * 为什么需要：编码器的关键帧是平均帧的 20 倍（实测 1080p 341 KB vs 14.7 KB），
+     * 浏览器是「攒一批再发」，于是平台每 4 秒就被灌一次 341 KB 的突发 ——
+     * YouTube 的接收端缓冲厚能吃掉，X 的缓冲薄，表现为周期性卡顿。
+     * 打开后按「最近实际发送速率 × 1.25」匀速吐出，突发被摊到 ~0.5 秒内。
+     */
+    val pace: Boolean = true,
     /** 创建会话后必须在此时长内建立推流连接。 */
     val nonceTtl: Duration = 60.seconds,
     /** 无数据超时：超过该时长没有收到任何媒体分片就结束会话。 */

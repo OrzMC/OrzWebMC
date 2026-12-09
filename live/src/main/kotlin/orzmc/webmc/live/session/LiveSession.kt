@@ -325,6 +325,7 @@ class LiveSession internal constructor(
             while (state == SessionState.LIVE || state == SessionState.CONNECTING) {
                 val chunk = queue.poll(POLL_MS, TimeUnit.MILLISECONDS) ?: continue
                 queuedBytes.addAndGet(-chunk.size)
+                pace(chunk.size)
                 parser.feed(chunk)
             }
         } catch (e: RtmpException) {
@@ -400,6 +401,60 @@ class LiveSession internal constructor(
 
     /** 每个目标的重连失败次数：用来指数退避，避免「平台挂了 7 天 → 我们每 15 秒造一个线程/连接」。 */
     private val reconnectFailures = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+
+    /* ---------------- 发送端匀速（token bucket） ---------------- */
+
+    // 最近窗口的发送速率（字节/秒），用于自适应配速
+    private val paceBytes = java.util.concurrent.atomic.AtomicLong()
+
+    @Volatile
+    private var paceRate = 0.0        // 平滑后的速率（B/s）
+
+    private var paceWindowAt = System.currentTimeMillis()
+    private var paceTokens = 0.0
+    private var paceRefillAt = System.currentTimeMillis()
+
+    /**
+     * 按「实际发送速率 × 1.25」匀速吐出，把浏览器的突发（尤其关键帧）摊平。
+     *
+     * - 令牌桶容量 = 速率的 0.2 秒，所以一次 341 KB 的关键帧要花 ~0.4-0.6 秒发完；
+     * - 单次最多睡 300ms，避免长时间卡住 worker（队列会兜住）；
+     * - 关掉（`LiveRelayConfig.pace=false`）时完全不做任何事。
+     */
+    private fun pace(bytes: Int) {
+        if (!config.pace) return
+        val now = System.currentTimeMillis()
+        paceBytes.addAndGet(bytes.toLong())
+        val elapsed = now - paceWindowAt
+        if (elapsed >= 1000) {
+            val observed = paceBytes.getAndSet(0) * 1000.0 / elapsed
+            // 指数平滑，避免被单个关键帧带偏
+            paceRate = if (paceRate <= 0) observed else paceRate * 0.7 + observed * 0.3
+            paceWindowAt = now
+        }
+        // 还没有足够样本时按目标码率兜底（否则第一秒会被卡住）
+        val rate = (if (paceRate > 0) paceRate else bitrateKbps * 1000.0 / 8.0) * 1.25
+        val capacity = (rate * 0.2).coerceAtLeast(16 * 1024.0)
+        synchronized(this) {
+            val t = System.currentTimeMillis()
+            paceTokens = minOf(capacity, paceTokens + (t - paceRefillAt) / 1000.0 * rate)
+            paceRefillAt = t
+            val deficit = bytes - paceTokens
+            if (deficit > 0) {
+                val sleepMs = (deficit / rate * 1000).toLong().coerceIn(1, 300)
+                try {
+                    Thread.sleep(sleepMs)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return
+                }
+                paceTokens = 0.0
+                paceRefillAt = System.currentTimeMillis()
+            } else {
+                paceTokens -= bytes
+            }
+        }
+    }
 
     /** 有没有推流连接（WebSocket）接进来过：没接上过的会话不可能在推流，可以安全回收。 */
     fun hasIngest(): Boolean = worker != null
