@@ -176,7 +176,16 @@ internal object PlayPage {
               // 用户按 F11 等方式自行退出全屏时也要解锁 Esc
               // 同时把键盘焦点还给游戏：进/退全屏会让焦点落到外层文档，游戏收不到按键
               document.addEventListener('fullscreenchange',function(){
-                if(!document.fullscreenElement){ unlockEsc(); }
+                if(!document.fullscreenElement){
+                  unlockEsc();
+                  // 浏览器自带的「退出全屏」（悬浮 X 按钮 / F11 / Esc）绕过了我们的按钮，
+                  // 这里把页面的 .full 与按钮文案同步回来，否则会一直显示「小窗」。
+                  if(shell.classList.contains('full')){
+                    shell.classList.remove('full');
+                    sizeButton.textContent='全屏';
+                    sizeButton.setAttribute('aria-pressed','false');
+                  }
+                }
                 if(document.activeElement&&document.activeElement.blur){ try{document.activeElement.blur();}catch(e){} }
                 setTimeout(focusGame,0);
               });

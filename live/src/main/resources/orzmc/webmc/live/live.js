@@ -313,16 +313,31 @@
     }, 2500);
   }
 
+  /**
+   * 鼠标移动唤醒工具栏的监听必须同时挂在「顶层页面」和「游戏 iframe」上：
+   * 全屏时鼠标几乎都在 iframe 里，iframe 内的 pointermove 不会冒泡到父文档。
+   */
+  function bindPlayBarPointer(doc) {
+    if (!doc || doc.__webmcBarPointer) return;
+    doc.__webmcBarPointer = 1;
+    doc.addEventListener('pointermove', function () { showPlayBar(); }, { passive: true });
+    doc.addEventListener('mousemove', function () { showPlayBar(); }, { passive: true });
+  }
+
   function attachPlayBarAutoHide() {
-    if (playBarEl) return;
-    playBarEl = document.querySelector('.play-bar');
-    if (!playBarEl) return;
-    document.addEventListener('pointermove', function () { showPlayBar(); }, { passive: true });
-    // 进退全屏时 shell 的 class 会变：跟着开始/停止隐藏计时
-    if (shell && typeof MutationObserver === 'function') {
-      new MutationObserver(function () { showPlayBar(); })
-        .observe(shell, { attributes: true, attributeFilter: ['class'] });
+    if (!playBarEl) {
+      playBarEl = document.querySelector('.play-bar');
+      if (!playBarEl) return;
+      // 进退全屏时 shell 的 class 会变：跟着开始/停止隐藏计时
+      if (shell && typeof MutationObserver === 'function') {
+        new MutationObserver(function () { showPlayBar(); })
+          .observe(shell, { attributes: true, attributeFilter: ['class'] });
+      }
     }
+    bindPlayBarPointer(document);
+    try {
+      bindPlayBarPointer(frame && (frame.contentDocument || (frame.contentWindow && frame.contentWindow.document)));
+    } catch (e) { }
     showPlayBar();
   }
 
@@ -332,6 +347,7 @@
   }
 
   attachPlayBarAutoHide();
+  if (frame) frame.addEventListener('load', attachPlayBarAutoHide);
 
   // 窗口重新获得焦点（切回标签页/退出全屏动画结束）时，把键盘焦点还给游戏
   window.addEventListener('focus', function () {
