@@ -24,27 +24,19 @@
   var inputKey2 = document.getElementById('live-key2');
   var key2Field = document.getElementById('live-key2-field');
   var labelKey2 = document.getElementById('live-key2-label');
-  var selectMode = document.getElementById('live-mode');
   var modeHint = document.getElementById('live-mode-hint');
   var inputKey = document.getElementById('live-key');
   var labelKey = document.getElementById('live-key-label');
   var autoSummary = document.getElementById('live-auto-summary');
   var inputAudio = document.getElementById('live-audio');
-  var inputHidebar = document.getElementById('live-hidebar');
   var message = document.getElementById('live-message');
   var startButton = document.getElementById('live-start');
   var fabText = document.getElementById('live-fab-text');
   var shell = document.querySelector(cfg.shellSelector || '#shell');
   var frame = document.querySelector(cfg.iframeSelector || '#game');
-  var previewPanel = document.getElementById('live-preview');
-  var previewCanvas = document.getElementById('live-preview-canvas');
-  var previewCtx = previewCanvas ? previewCanvas.getContext('2d') : null;
-  var previewStats = document.getElementById('live-preview-stats');
-  var previewTitle = document.getElementById('live-preview-title');
-  var previewClose = document.getElementById('live-preview-close');
-  var previewFull = document.getElementById('live-preview-full');
 
-  var live = null; // 当前推流状态
+  var live = null;          // 当前推流状态
+  var pendingReplaceId = null;  // 重开时要顶掉的旧会话 id
   var hasEncoder = !!(window.VideoEncoder && window.VideoFrame);
   // 标签页采集（含声音）需要安全上下文：localhost / HTTPS。局域网 HTTP 下没有 mediaDevices。
   var canTab = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
@@ -250,41 +242,17 @@
     updateAutoSummary();
   }
 
-  function syncMode() {
-    if (!canTab) {
-      // 非安全上下文（通常是局域网 HTTP）：浏览器不给屏幕/标签页采集，只能用 canvas。
-      selectMode.value = 'canvas';
-      ['tab', 'hybrid'].forEach(function (v) {
-        var option = selectMode.querySelector('option[value="' + v + '"]');
-        if (option) { option.disabled = true; option.textContent = option.textContent.replace('会弹选择框', '需 HTTPS'); }
-      });
-    }
-    var mode = selectMode.value;
-    var canvasMode = mode === 'canvas';
-    var pageMode = mode === 'page';
-    var hybrid = mode === 'hybrid';
-    inputAudio.disabled = canvasMode;
-    if (canvasMode) inputAudio.checked = false;
-    if (hybrid || pageMode) inputAudio.checked = true; // 这两种模式就是要声音
-    // page 模式要拍到工具栏，不能把工具栏藏起来
-    if (inputHidebar) {
-      inputHidebar.disabled = pageMode;
-      if (pageMode) inputHidebar.checked = false;
-    }
-    // 默认不显示说明；只有「需要用户注意」的场景才出现一行短提示
-    var warn = '';
-    if (!canTab) {
-      warn = '当前是局域网 HTTP：只能用「游戏画面（无声音）」，要声音请用 localhost 或 HTTPS';
-    } else if (canvasMode) {
-      warn = '无声音；推流期间请保持本标签页在前台';
+  /** 声音开关：非安全上下文（局域网 HTTP）拿不到标签页音轨。 */
+  function syncAudio() {
+    if (inputAudio) {
+      inputAudio.disabled = !canTab;
+      if (!canTab) inputAudio.checked = false;
     }
     if (modeHint) {
+      var warn = canTab ? '' : '当前是局域网 HTTP：浏览器禁止标签页采集，只能推无声音画面；要声音请用 localhost 或 HTTPS';
       modeHint.textContent = warn;
       modeHint.hidden = !warn;
     }
-    var selLabel = { hybrid: '游戏画面 + 声音', canvas: '游戏画面（无声音）', tab: '整个标签页' };
-    selectMode.title = '游戏画面：只拍 canvas（最干净）；整个标签页：连工具栏一起拍。含声音的模式需要一次系统选择框。';
-    void selLabel;
   }
 
   function setMessage(text, isError) {
@@ -295,11 +263,8 @@
   function openDialog() {
     if (live) return;
     refreshLimits();
-    syncMode();
+    syncAudio();
     setMessage('');
-    if (!canTab) {
-      setMessage('当前不是安全上下文（局域网 HTTP）：浏览器禁止标签页/屏幕采集，只能用「游戏画面」模式（无声音）；要声音请用 HTTPS 访问。', true);
-    }
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.setAttribute('open', '');
     inputKey.focus();
@@ -316,659 +281,22 @@
     try { frame.contentWindow.focus(); } catch (e) { try { frame.focus(); } catch (e2) {} }
   }
 
-  /* ------------------------------------------- 本地预览（纯前端，不经过服务端） */
-
-  // 推流中：把编码后的 H.264 解回来 → 看到的就是观众拿到的画质；
-  // 未推流：直接预览采集画面（不编码、不建会话、服务端完全不知情）。
-  var preview = {
-    mode: null,        // 'encoded' | 'raw'
-    frozen: false,     // 点击画面冻结，方便逐帧看清晰度
-    decoder: null,
-    descKey: '',
-    frames: 0,
-    fpsAt: 0,
-    fps: 0,
-    rawStream: null,
-    rawVideo: null,
-    rawRaf: 0,
-    geo: null          // {left,top,width,height}：预览窗口的位置与大小
-  };
-
-  function previewVisible() {
-    return !!(previewPanel && !previewPanel.hidden);
-  }
-
-  function setPreviewStats(text) {
-    preview.lastStats = text;
-    if (previewStats) previewStats.textContent = text;
-  }
-
-  /** 冻结状态直接补在状态栏尾部（不重画画面，所以不会自然刷新）。 */
-  function markFrozen() {
-    var base = (preview.lastStats || '').replace(/ · 已冻结$/, '');
-    setPreviewStats(base + (preview.frozen ? ' · 已冻结' : ''));
-  }
-
-  function previewFullscreen() {
-    return !!previewPanel && document.fullscreenElement === previewPanel;
-  }
-
-  /** 悬浮条提示：视口不够高（浏览器标签栏/共享提示条在吃空间）时告诉用户怎么升档。 */
-  function updateFabTitle(tag, kbps) {
-    if (!fab) return;
-    if (live && live.tierChangePending) {
-      fab.title = '画面现在是 ' + live.tierChangePending.width + '×' + live.tierChangePending.height
-        + '，按这个尺寸应该推 ' + live.tierChangePending.height + 'p。'
-        + '平台不允许中途改分辨率（会花屏），点右侧按钮重开一场即可';
-      return;
-    }
-    var shortViewport = window.innerHeight < 864 && !document.fullscreenElement;
-    fab.title = shortViewport
-      ? '当前视口 ' + window.innerWidth + '×' + window.innerHeight
-        + '，只能推 ' + (tag || '720p') + '。浏览器标签栏/共享提示条/任务栏占了高度，'
-        + '点右侧「全屏」或按 F11 后可升到 1080p'
-      : (tag ? '当前按 ' + tag + ' / ' + kbps + ' kbps 推流；游戏画面变大可自动升档' : '');
-  }
-
-  /** 状态栏尾部：当前是 1:1 还是被缩小到百分之多少。 */
-  function displayTag() {
-    if (!previewCanvas || !previewCanvas.width) return '';
-    var css = previewCanvas.getBoundingClientRect().width;
-    if (!css) return '';
-    var pct = Math.round(css / previewCanvas.width * 100);
-    return ' · 显示 ' + (pct >= 99 ? '1:1' : pct + '%');
-  }
-
-  function previewMaxed() {
-    return !!previewPanel && (previewFullscreen() || previewPanel.classList.contains('max'));
-  }
-
-  /** 画面按可用空间等比放到最大并居中（1080p 画面 + 1080p 屏幕时就是 1:1 原始像素）。 */
-  function layoutPreview() {
-    if (!previewCanvas || !previewPanel || previewPanel.hidden) return;
-    var cw = previewCanvas.width, ch = previewCanvas.height;
-    if (!cw || !ch) return;
-    var stage = previewPanel.querySelector('.live-preview-stage');
-    var boxW = ((stage ? stage.clientWidth : previewPanel.clientWidth) || 0) - 1;
-    var boxH = ((stage ? stage.clientHeight : previewPanel.clientHeight) || 0) - 1;
-    if (boxW <= 0 || boxH <= 0) return;
-    var scale = Math.min(boxW / cw, boxH / ch);
-    previewCanvas.style.width = Math.round(cw * scale) + 'px';
-    previewCanvas.style.height = Math.round(ch * scale) + 'px';
-  }
-
-  /* ---- 预览窗口几何：像普通窗口一样「拖标题栏移动、拖边框/角改大小」 ---- */
-
-  var PREVIEW_GEO_KEY = 'webmc.preview.geo';
-  var PREVIEW_MIN_W = 280, PREVIEW_MIN_H = 170;
-
-  function loadPreviewGeo() {
-    try {
-      var g = JSON.parse(localStorage.getItem(PREVIEW_GEO_KEY) || 'null');
-      if (g && g.width > 0 && g.height > 0) return g;
-    } catch (e) { }
-    return null;
-  }
-
-  function savePreviewGeo() {
-    try {
-      if (preview.geo) localStorage.setItem(PREVIEW_GEO_KEY, JSON.stringify(preview.geo));
-    } catch (e) { }
-  }
-
-  /** 保证窗口可用：不超出视口、且至少露出 60px 让用户能抓回来。 */
-  function clampPreviewGeo(g) {
-    var w = Math.min(Math.max(Math.round(g.width), PREVIEW_MIN_W), Math.max(PREVIEW_MIN_W, window.innerWidth - 16));
-    var h = Math.min(Math.max(Math.round(g.height), PREVIEW_MIN_H), Math.max(PREVIEW_MIN_H, window.innerHeight - 16));
-    var left = Math.min(Math.max(g.left, 60 - w), window.innerWidth - 60);
-    var top = Math.min(Math.max(g.top, 0), window.innerHeight - 40);
-    return { left: Math.round(left), top: Math.round(top), width: w, height: h };
-  }
-
-  function defaultPreviewGeo() {
-    var w = Math.min(600, Math.max(PREVIEW_MIN_W, Math.round(window.innerWidth * 0.46)));
-    var head = previewPanel.querySelector('.live-preview-head');
-    var chrome = ((head && head.offsetHeight) || 30) + ((previewStats && previewStats.offsetHeight) || 24) + 2;
-    var h = Math.round(w * 9 / 16) + chrome;
-    return { left: window.innerWidth - w - 12, top: window.innerHeight - h - 12, width: w, height: h };
-  }
-
-  function applyPreviewGeo(g) {
-    if (!previewPanel) return;
-    preview.geo = clampPreviewGeo(g);
-    if (previewMaxed()) return;
-    previewPanel.style.left = preview.geo.left + 'px';
-    previewPanel.style.top = preview.geo.top + 'px';
-    previewPanel.style.width = preview.geo.width + 'px';
-    previewPanel.style.height = preview.geo.height + 'px';
-    previewPanel.style.right = 'auto';
-    previewPanel.style.bottom = 'auto';
-    layoutPreview();
-  }
-
-  var PREVIEW_RESIZE_DIRS = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
-
-  function buildPreviewHandles() {
-    if (!previewPanel || previewPanel.__liveHandles) return;
-    previewPanel.__liveHandles = 1;
-    PREVIEW_RESIZE_DIRS.forEach(function (dir) {
-      var handle = document.createElement('div');
-      handle.className = 'live-rz live-rz-' + dir;
-      handle.setAttribute('aria-hidden', 'true');
-      handle.addEventListener('pointerdown', function (e) { beginPreviewDrag(e, 'resize', dir); });
-      previewPanel.appendChild(handle);
-    });
-  }
-
-  /* ---- 预览窗口的指针手势：移动 / 缩放 / 点画面冻结 ----
-   * 跟手的关键：
-   * 1. setPointerCapture —— 指针被捕获后，即使划过游戏 iframe（另一个文档），
-   *    事件仍然回到被捕获元素；否则鼠标一动快就"断了"（之前的 window.pointermove 会丢）。
-   * 2. 移动只改 transform: translate3d（合成层，不触发布局），松手才提交 left/top。
-   * 3. 缩放每个动画帧只写一次样式，并在拖动期间关掉 backdrop-filter，省掉大面积重绘。
-   */
-  var previewDrag = null;
-
-  function beginPreviewDrag(e, mode, dir) {
-    if (!previewPanel || previewMaxed() || (e.button !== undefined && e.button !== 0)) return;
-    if (mode !== 'stage' && e.target && e.target.closest && e.target.closest('button')) return;
-    e.preventDefault();
-    var rect = previewPanel.getBoundingClientRect();
-    var head = previewPanel.querySelector('.live-preview-head');
-    previewDrag = {
-      mode: mode,
-      dir: dir || '',
-      el: e.currentTarget,
-      pointerId: e.pointerId,
-      x0: e.clientX,
-      y0: e.clientY,
-      moved: false,
-      raf: 0,
-      geo: null,
-      base: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
-      // 标题栏 + 状态栏 + 边框：缩放时用它把面板尺寸换算成画面区尺寸（免得每帧读布局）
-      chrome: ((head && head.offsetHeight) || 30) + ((previewStats && previewStats.offsetHeight) || 24) + 2
-    };
-    var el = previewDrag.el;
-    el.addEventListener('pointermove', previewDragMove);
-    el.addEventListener('pointerup', previewDragEnd);
-    el.addEventListener('pointercancel', previewDragEnd);
-    el.addEventListener('lostpointercapture', previewDragEnd);
-    try { el.setPointerCapture(e.pointerId); } catch (err) { }
-  }
-
-  function previewDragMove(e) {
-    var d = previewDrag;
-    if (!d || (e.pointerId !== undefined && e.pointerId !== d.pointerId)) return;
-    var dx = e.clientX - d.x0;
-    var dy = e.clientY - d.y0;
-    if (!d.moved) {
-      if (Math.abs(dx) < 3 && Math.abs(dy) < 3) return;   // 3px 内当作点击
-      d.moved = true;
-      previewPanel.classList.add(d.mode === 'resize' ? 'resizing' : 'moving');
-    }
-    if (d.mode === 'resize') {
-      // pointermove 本身已按帧合并（Chrome 每帧只派发一次），这里直接落样式即可，
-      // 再套一层 rAF 反而在掉帧时显得"不跟手"
-      d.geo = previewResizeGeo(d, dx, dy, e.shiftKey);
-      flushPreviewDrag();
-      return;
-    }
-    // 移动：只改 transform，拖动期间一次布局都不做
-    previewPanel.style.transform = 'translate3d(' + dx + 'px,' + dy + 'px,0)';
-    d.geo = {
-      left: d.base.left + dx,
-      top: d.base.top + dy,
-      width: d.base.width,
-      height: d.base.height
-    };
-  }
-
-  /**
-   * 按拖动方向算出新的窗口几何。
-   * shift=true 时按「拖动开始时的窗口长宽比」等比缩放：
-   * 角手柄取位移更大的那个轴作驱动，边手柄由被拖的边驱动，另一端保持中心/对角不动。
-   */
-  function previewResizeGeo(d, dx, dy, shift) {
-    var b = d.base, dir = d.dir;
-    var ratio = b.width / b.height;
-    var horiz = dir.indexOf('e') >= 0 || dir.indexOf('w') >= 0;
-    var vert = dir.indexOf('n') >= 0 || dir.indexOf('s') >= 0;
-    var g = { left: b.left, top: b.top, width: b.width, height: b.height };
-    if (horiz) g.width = dir.indexOf('e') >= 0 ? b.width + dx : b.width - dx;
-    if (vert) g.height = dir.indexOf('s') >= 0 ? b.height + dy : b.height - dy;
-
-    if (shift) {
-      var driveWidth = horiz && vert ? Math.abs(dx) >= Math.abs(dy) : horiz;
-      if (driveWidth) {
-        g.height = g.width / ratio;
-        if (!vert) g.top = b.top + (b.height - g.height) / 2;   // 边手柄：垂直居中
-      } else {
-        g.width = g.height * ratio;
-        if (!horiz) g.left = b.left + (b.width - g.width) / 2;  // 边手柄：水平居中
-      }
-    }
-    // 被拖的对边/对角固定
-    if (dir.indexOf('w') >= 0) g.left = b.left + b.width - g.width;
-    if (dir.indexOf('n') >= 0) g.top = b.top + b.height - g.height;
-
-    if (shift) {
-      // 等比时最小尺寸要一起收，否则比例会被拉坏
-      if (g.width < PREVIEW_MIN_W || g.height < PREVIEW_MIN_H) {
-        var w = Math.max(PREVIEW_MIN_W, PREVIEW_MIN_H * ratio);
-        var h = w / ratio;
-        if (dir.indexOf('w') >= 0) g.left = b.left + b.width - w;
-        if (dir.indexOf('n') >= 0) g.top = b.top + b.height - h;
-        g.width = w;
-        g.height = h;
-      }
-    } else {
-      if (g.width < PREVIEW_MIN_W) {
-        if (dir.indexOf('w') >= 0) g.left = b.left + b.width - PREVIEW_MIN_W;
-        g.width = PREVIEW_MIN_W;
-      }
-      if (g.height < PREVIEW_MIN_H) {
-        if (dir.indexOf('n') >= 0) g.top = b.top + b.height - PREVIEW_MIN_H;
-        g.height = PREVIEW_MIN_H;
-      }
-    }
-    return {
-      left: Math.round(g.left),
-      top: Math.round(g.top),
-      width: Math.round(g.width),
-      height: Math.round(g.height)
-    };
-  }
-
-  function flushPreviewDrag() {
-    var d = previewDrag;
-    if (!d) return;
-    var g = d.geo;
-    if (!g) return;
-    previewPanel.style.left = g.left + 'px';
-    previewPanel.style.top = g.top + 'px';
-    previewPanel.style.width = g.width + 'px';
-    previewPanel.style.height = g.height + 'px';
-    previewPanel.style.right = 'auto';
-    previewPanel.style.bottom = 'auto';
-    fitPreviewCanvas(g.width - 2, g.height - d.chrome);
-  }
-
-  function previewDragEnd(e) {
-    var d = previewDrag;
-    if (!d || (e && e.pointerId !== undefined && e.pointerId !== d.pointerId)) return;
-    previewDrag = null;
-    if (d.raf) { cancelAnimationFrame(d.raf); d.raf = 0; }
-    var el = d.el;
-    el.removeEventListener('pointermove', previewDragMove);
-    el.removeEventListener('pointerup', previewDragEnd);
-    el.removeEventListener('pointercancel', previewDragEnd);
-    el.removeEventListener('lostpointercapture', previewDragEnd);
-    try { el.releasePointerCapture(d.pointerId); } catch (err) { }
-    previewPanel.classList.remove('moving', 'resizing');
-
-    if (d.mode === 'stage' && !d.moved) {   // 点画面 = 冻结/继续
-      togglePreviewFreeze();
-      return;
-    }
-    var g = d.geo || d.base;
-    applyPreviewGeo(g);
-    if (d.mode !== 'resize') previewPanel.style.transform = '';
-    savePreviewGeo();
-  }
-
-  function togglePreviewFreeze() {
-    preview.frozen = !preview.frozen;
-    if (previewCanvas) {
-      previewCanvas.title = preview.frozen ? '已冻结，点击继续' : '点击冻结当前画面（再点继续）';
-    }
-    markFrozen();
-  }
-
-  /**
-   * 预览全屏会让浏览器把「文档视口」换成整屏尺寸，而 `#shell.full` 用的是 100vw/100vh，
-   * 于是游戏 iframe（和它的 canvas）会被顶大 → 推流分辨率跟着抖。
-   * 进预览全屏前把播放壳钉成当前像素尺寸，退出时还原，游戏画面完全不受影响。
-   */
-  var previewFrozenShell = null;
-
-  function freezeShellForPreview() {
-    if (previewFrozenShell) return;
-    var el = document.querySelector(cfg.shellSelector || '#shell');
-    if (!el) return;
-    var r = el.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    previewFrozenShell = { el: el, width: el.style.width, height: el.style.height };
-    el.style.width = Math.round(r.width) + 'px';
-    el.style.height = Math.round(r.height) + 'px';
-  }
-
-  function restoreShellAfterPreview() {
-    var f = previewFrozenShell;
-    if (!f) return;
-    f.el.style.width = f.width;
-    f.el.style.height = f.height;
-    previewFrozenShell = null;
-  }
-
-  /** 全屏/放大时清掉内联几何，否则会压住 :fullscreen / .max 的尺寸规则。 */
-  function clearPreviewInlineGeo() {
-    if (!previewPanel) return;
-    previewPanel.style.left = '';
-    previewPanel.style.top = '';
-    previewPanel.style.width = '';
-    previewPanel.style.height = '';
-  }
-
-  function togglePreviewFull() {
-    if (!previewPanel) return;
-    if (previewMaxed()) {
-      previewPanel.classList.remove('max');
-      if (previewFullscreen() && document.exitFullscreen) document.exitFullscreen().catch(function () { });
-      restoreShellAfterPreview();
-      applyPreviewGeo(preview.geo || defaultPreviewGeo());
-      return;
-    }
-    // 进入全屏前先把当前浮窗几何记下来，退出时还原
-    if (!preview.geo) preview.geo = defaultPreviewGeo();
-    freezeShellForPreview();
-    clearPreviewInlineGeo();
-    // 页面本身已经整屏（点了工具栏「全屏」/F11）时，预览只要铺满窗口就够了；
-    // 再抢 fullscreen 反而会把整页全屏挤掉，退出后又掉回窗口模式。
-    if (document.fullscreenElement && document.fullscreenElement !== previewPanel) {
-      previewPanel.classList.add('max');
-      layoutPreview();
-      return;
-    }
-    if (previewPanel.requestFullscreen) {
-      var done = previewPanel.requestFullscreen();
-      if (done && done.catch) {
-        done.catch(function () {
-          previewPanel.classList.add('max');
-          clearPreviewInlineGeo();
-          layoutPreview();
-        });
-      }
-    } else {
-      previewPanel.classList.add('max');
-      clearPreviewInlineGeo();
-      layoutPreview();
-    }
-    setTimeout(layoutPreview, 60);
-  }
-
-  function stopEncodedPreview() {
-    try { preview.decoder && preview.decoder.close(); } catch (e) { }
-    preview.decoder = null;
-    preview.descKey = '';
-  }
-
-  function stopRawPreview() {
-    if (preview.rawRaf) cancelAnimationFrame(preview.rawRaf);
-    preview.rawRaf = 0;
-    if (preview.rawVideo) {
-      try { preview.rawVideo.pause(); } catch (e) { }
-      preview.rawVideo.srcObject = null;
-      preview.rawVideo = null;
-    }
-    if (preview.rawStream) {
-      try { preview.rawStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { }
-      preview.rawStream = null;
-    }
-  }
-
-  function hidePreview() {
-    if (previewFullscreen() && document.exitFullscreen) document.exitFullscreen().catch(function () { });
-    preview.frozen = false;
-    previewDrag = null;
-    if (previewPanel) {
-      previewPanel.style.transform = '';
-      previewPanel.hidden = true;
-      previewPanel.classList.remove('max');
-    }
-    if (previewFull) previewFull.textContent = '⤢';
-    restoreShellAfterPreview();
-    if (previewPanel) previewPanel.classList.remove('raw');
-    stopEncodedPreview();
-    stopRawPreview();
-    preview.mode = null;
-    preview.frames = 0;
-    preview.fps = 0;
-  }
-
-  function showPreview(mode) {
-    if (!previewPanel) return false;
-    previewPanel.hidden = false;
-    preview.frozen = false;
-    buildPreviewHandles();
-    requestAnimationFrame(function () {
-      applyPreviewGeo(preview.geo || loadPreviewGeo() || defaultPreviewGeo());
-      layoutPreview();
-    });
-    previewPanel.classList.toggle('raw', mode === 'raw');
-    if (previewTitle) previewTitle.textContent = mode === 'encoded' ? '本地预览 · 编码后画质' : '本地预览 · 仅采集（未编码）';
-    preview.mode = mode;
-    return true;
-  }
-
-  function sameBytes(a, b) {
-    if (!a || !b || a.length !== b.length) return false;
-    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-    return true;
-  }
-
-  function drawPreviewFrame(frame) {
-    if (!previewCtx || !previewCanvas) { frame.close(); return; }
-    if (preview.frozen) { frame.close(); return; }
-    var w = frame.displayWidth || frame.codedWidth || 16;
-    var h = frame.displayHeight || frame.codedHeight || 9;
-    if (previewCanvas.width !== w || previewCanvas.height !== h) {
-      previewCanvas.width = w;
-      previewCanvas.height = h;
-      layoutPreview();
-    }
-    try { previewCtx.drawImage(frame, 0, 0, w, h); } catch (e) { }
-    frame.close();
-    preview.frames++;
-    var now = Date.now();
-    if (!preview.fpsAt) preview.fpsAt = now;
-    if (now - preview.fpsAt >= 1000) {
-      preview.fps = Math.round(preview.frames * 1000 / (now - preview.fpsAt));
-      preview.frames = 0;
-      preview.fpsAt = now;
-      var p = live && live.encodeTag ? live.encodeTag : h + 'p';
-      var kbps = live && live.bitrateUsed ? live.bitrateUsed : 0;
-      setPreviewStats(w + '×' + h + ' · ' + preview.fps + ' fps · 目标 ' + kbps + ' kbps'
-        + (live && live.dropped ? ' · 丢帧 ' + live.dropped : '')
-        + (previewPanel && previewPanel.classList.contains('raw') ? '（未编码）' : '')
-        + displayTag() + (preview.frozen ? ' · 已冻结' : ''));
-    }
-  }
-
-  function ensurePreviewDecoder(dc) {
-    var desc = dc && dc.description ? uint8(dc.description) : null;
-    var cfg = (live && live.videoConfig) || {};
-    var codec = (dc && dc.codec) || cfg.codec;
-    if (!desc || !codec) return false;
-    var key = codec + ':' + desc.length + ':' + desc[0] + ':' + desc[desc.length - 1];
-    if (preview.decoder && preview.descKey === key) return true;
-    stopEncodedPreview();
-    try {
-      preview.decoder = new VideoDecoder({
-        output: drawPreviewFrame,
-        error: function (e) {
-          console.warn('[webmc-live] preview decoder error:', e && e.message);
-          stopEncodedPreview();
-          setPreviewStats('预览解码失败（不影响推流）');
-        }
-      });
-      preview.decoder.configure({
-        codec: codec,
-        codedWidth: (dc.codedWidth) || cfg.width,
-        codedHeight: (dc.codedHeight) || cfg.height,
-        optimizeForLatency: true,
-        description: desc
-      });
-      preview.descKey = key;
-      console.info('[webmc-live] preview decoder configured', codec, desc.length);
-      return true;
-    } catch (e) {
-      console.warn('[webmc-live] preview configure failed:', e && e.message);
-      stopEncodedPreview();
-      return false;
-    }
-  }
-
-  /** 由视频编码器回调调用：把刚编出来的 chunk 喂给预览解码器。 */
-  function feedPreviewVideo(chunk, dc, data) {
-    preview.calls = (preview.calls || 0) + 1;
-    if (!previewVisible() || preview.mode !== 'encoded' || !data) return;
-    try {
-      if (!ensurePreviewDecoder(dc)) return;
-      preview.decoder.decode(new EncodedVideoChunk({
-        type: chunk.type,
-        timestamp: chunk.timestamp,
-        duration: chunk.duration || 0,
-        data: data
-      }));
-    } catch (e) { console.warn('[webmc-live] preview feed failed:', e && e.message); }
-  }
-
-  /** 未推流时的预览：直接画同源 canvas，不编码、不占服务端。 */
-  function startRawPreview() {
-    var selector = cfg.iframeSelector || '#game';
-    var el = document.querySelector(selector);
-    var doc = null;
-    try { doc = el && (el.contentDocument || (el.contentWindow && el.contentWindow.document)); } catch (e) { }
-    var canvas = doc && doc.querySelector('canvas');
-    if (!canvas || typeof canvas.captureStream !== 'function') {
-      setMessage('本地预览：找不到可采集的游戏画面（跨域或不支持 canvas 预览）', true);
-      return false;
-    }
-    showPreview('raw');
-    preview.rawStream = canvas.captureStream(30);
-    var video = document.createElement('video');
-    video.muted = true;
-    video.playsInline = true;
-    video.srcObject = preview.rawStream;
-    preview.rawVideo = video;
-    video.play().catch(function () { });
-    var draw = function () {
-      if (!previewVisible() || preview.mode !== 'raw') return;
-      // 必须从 <video> 画：WebGL canvas 没开 preserveDrawingBuffer 时 drawImage(canvas) 拿到的是黑屏
-      var vw = video.videoWidth || canvas.width;
-      var vh = video.videoHeight || canvas.height;
-      if (previewCanvas.width !== vw || previewCanvas.height !== vh) {
-        previewCanvas.width = vw;
-        previewCanvas.height = vh;
-      }
-      if (preview.frozen) {
-        var fnow = Date.now();
-        if (!preview.fpsAt || fnow - preview.fpsAt >= 2000) { preview.fpsAt = fnow; markFrozen(); }
-        preview.rawRaf = requestAnimationFrame(draw);
-        return;
-      }
-      try { previewCtx.drawImage(video, 0, 0, previewCanvas.width, previewCanvas.height); } catch (e) { }
-      preview.frames++;
-      var now = Date.now();
-      if (!preview.fpsAt) preview.fpsAt = now;
-      if (now - preview.fpsAt >= 1000) {
-        preview.fps = Math.round(preview.frames * 1000 / (now - preview.fpsAt));
-        preview.frames = 0;
-        preview.fpsAt = now;
-        setPreviewStats(previewCanvas.width + '×' + previewCanvas.height + ' · ' + preview.fps + ' fps · 未编码（不占服务端）'
-          + displayTag() + (preview.frozen ? ' · 已冻结' : ''));
-      }
-      preview.rawRaf = requestAnimationFrame(draw);
-    };
-    preview.rawRaf = requestAnimationFrame(draw);
-    return true;
-  }
-
-  /**
-   * 让预览模式自动跟随推流状态：开播 → 「编码后画质」，停播 → 「仅采集」。
-   * 不这样同步的话，预览会一直停在打开时的模式（开播后还看采集、停播后冻在最后一帧）。
-   */
-  function syncPreviewMode() {
-    if (!previewPanel || previewPanel.hidden) return;
-    var wantEncoded = !!(live && live.state);
-    if (wantEncoded && preview.mode !== 'encoded') {
-      stopRawPreview();
-      if (showPreview('encoded')) setPreviewStats('等待编码帧…');
-      return;
-    }
-    if (!wantEncoded && preview.mode !== 'raw') {
-      stopEncodedPreview();
-      if (!startRawPreview()) hidePreview();   // 采集不到画面就收起，别留个空窗
-    }
-  }
-
-  function togglePreview() {
-    if (previewVisible()) {
-      hidePreview();
-      return;
-    }
-    if (live && live.state) {
-      if (showPreview('encoded')) setPreviewStats('等待编码帧…');
-    } else {
-      startRawPreview();
-    }
-  }
-
-  /** 快捷键要同时挂在顶层页面和游戏 iframe 上（焦点在游戏里时父页面收不到 keydown）。 */
-  function previewHotkey(e) {
-    if (e.ctrlKey && e.shiftKey && (e.code === 'KeyL' || e.key === 'L' || e.key === 'l')) {
-      e.preventDefault();
-      e.stopPropagation();
-      togglePreview();
-    }
-  }
-
   function attachFrameHotkeys() {
     try {
       var doc = frame && (frame.contentDocument || (frame.contentWindow && frame.contentWindow.document));
       if (doc && !doc.__webmcLiveHotkeys) {
         doc.__webmcLiveHotkeys = 1;
-        doc.addEventListener('keydown', previewHotkey, true);
         doc.addEventListener('keydown', diagHotkey, true);
       }
     } catch (e) { /* 跨域就只保留顶层快捷键 */ }
   }
 
-  window.addEventListener('keydown', previewHotkey, true);
   window.addEventListener('keydown', diagHotkey, true);
   if (frame) {
     frame.addEventListener('load', attachFrameHotkeys);
     attachFrameHotkeys();
   }
-  if (previewClose) previewClose.addEventListener('click', hidePreview);
-  if (previewFull) previewFull.addEventListener('click', togglePreviewFull);
-  if (previewCanvas) previewCanvas.title = '点击冻结当前画面（再点继续）；拖动画面可移动窗口';
-  var previewHead = previewPanel && previewPanel.querySelector('.live-preview-head');
-  var previewStage = previewPanel && previewPanel.querySelector('.live-preview-stage');
-  if (previewHead) previewHead.addEventListener('pointerdown', function (e) { beginPreviewDrag(e, 'move'); });
-  // 画面区也能拖（多数人第一反应是拖着画面走）；没拖动就是点击 → 冻结
-  if (previewStage) previewStage.addEventListener('pointerdown', function (e) { beginPreviewDrag(e, 'stage'); });
-  var previewStatsBar = previewPanel && previewPanel.querySelector('.live-preview-stats');
-  if (previewStatsBar) previewStatsBar.addEventListener('pointerdown', function (e) { beginPreviewDrag(e, 'move'); });
-  if (previewPanel) {
-    previewPanel.title = '拖动标题栏或画面移动；拖动四边/四角缩放（按住 Shift 等比）；双击标题栏回到默认位置';
-    previewHead && previewHead.addEventListener('dblclick', function () {
-      applyPreviewGeo(defaultPreviewGeo());
-      savePreviewGeo();
-    });
-  }
-  // 失焦兜底：极端情况下（窗口切换/指针被系统收走）保证手势复位
-  window.addEventListener('blur', function () {
-    if (!previewDrag) return;
-    var d = previewDrag;
-    previewDrag = null;
-    previewPanel.classList.remove('moving', 'resizing');
-    if (d.mode !== 'resize') previewPanel.style.transform = '';
-    var g = d.geo || d.base;
-    applyPreviewGeo(g);
-    savePreviewGeo();
-  });
+
   document.addEventListener('fullscreenchange', function () {
     // 进/退全屏会改变焦点归属，键盘会落到外层文档上 → 游戏收不到按键
     setTimeout(focusGame, 0);
@@ -976,19 +304,7 @@
       console.info('[webmc-live] 已退出全屏（Esc）；画面会等比缩放并留黑边，档位不变，'
         + '想恢复满屏请点悬浮条「全屏」或按 F11');
     }
-    if (previewFull) previewFull.textContent = previewMaxed() ? '⤡' : '⤢';
-    if (!previewMaxed()) {
-      restoreShellAfterPreview();
-      applyPreviewGeo(preview.geo || defaultPreviewGeo());
-    } else { clearPreviewInlineGeo(); layoutPreview(); }
   });
-  window.addEventListener('resize', function () {
-    if (previewMaxed()) layoutPreview();
-    else applyPreviewGeo(preview.geo || defaultPreviewGeo());
-  });
-  if (typeof ResizeObserver === 'function' && previewPanel) {
-    new ResizeObserver(function () { if (!previewFullscreen()) layoutPreview(); }).observe(previewPanel);
-  }
 
   /* ------------------------------------------------------------- 采集编码 */
 
@@ -1173,23 +489,6 @@
    * 把「播放壳」的 CSS 矩形换算成采集帧（viewport）里的像素矩形。
    * 标签页采集的帧 = 视口大小（CSS px × DPR），所以用帧宽/视口宽做比例。
    */
-  function cropRect(el, settings, stream) {
-    var vw = window.innerWidth || 1;
-    var vh = window.innerHeight || 1;
-    var frameW = (settings && settings.width) || (stream.__size && stream.__size.width) || vw;
-    var frameH = (settings && settings.height) || (stream.__size && stream.__size.height) || vh;
-    var kx = frameW / vw;
-    var ky = frameH / vh;
-    var r = el.getBoundingClientRect();
-    var x = Math.max(0, Math.round(r.left * kx));
-    var y = Math.max(0, Math.round(r.top * ky));
-    var w = Math.max(2, Math.round(r.width * kx));
-    var h = Math.max(2, Math.round(r.height * ky));
-    if (x + w > frameW) w = Math.max(2, frameW - x);
-    if (y + h > frameH) h = Math.max(2, frameH - y);
-    return { x: x, y: y, width: w, height: h, frameW: frameW, frameH: frameH };
-  }
-
   function uint8(source) {
     if (!source) return null;
     if (source instanceof Uint8Array) return source;
@@ -1221,6 +520,23 @@
   var diagCopy = document.getElementById('live-diag-copy');
   var diagClose = document.getElementById('live-diag-close');
 
+  /** 悬浮条提示：视口不够高（浏览器标签栏/共享提示条在吃空间）时告诉用户怎么升档。 */
+  function updateFabTitle(tag, kbps) {
+    if (!fab) return;
+    if (live && live.tierChangePending) {
+      fab.title = '画面现在是 ' + live.tierChangePending.width + '×' + live.tierChangePending.height
+        + '，按这个尺寸应该推 ' + live.tierChangePending.height + 'p。'
+        + '平台不允许中途改分辨率（会花屏），点右侧按钮重开一场即可';
+      return;
+    }
+    var shortViewport = window.innerHeight < 864 && !document.fullscreenElement;
+    fab.title = shortViewport
+      ? '当前视口 ' + window.innerWidth + '×' + window.innerHeight
+        + '，只能推 ' + (tag || '720p') + '。浏览器标签栏/共享提示条/任务栏占了高度，'
+        + '点右侧「全屏」或按 F11 后可升到 1080p'
+      : (tag ? '当前按 ' + tag + ' / ' + kbps + ' kbps 推流；游戏画面变大可自动升档' : '');
+  }
+
   function diagPad(v, n) {
     v = String(v);
     while (v.length < (n || 10)) v += ' ';
@@ -1237,10 +553,6 @@
     var rect = canvas && canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : null;
     var settings = (live && live.stream && live.stream.getVideoTracks()[0] && live.stream.getVideoTracks()[0].getSettings)
       ? live.stream.getVideoTracks()[0].getSettings() : null;
-    var pv = previewPanel ? {
-      hidden: previewPanel.hidden,
-      maxed: previewMaxed()
-    } : null;
 
     lines.push(diagPad('视口', 10) + window.innerWidth + '×' + window.innerHeight
       + '  @' + (window.devicePixelRatio || 1) + 'x'
@@ -1264,7 +576,6 @@
     }
     lines.push(diagPad('悬浮条', 10) + (document.getElementById('live-fab') && !document.getElementById('live-fab').hidden
       ? document.getElementById('live-fab-text').textContent : '隐藏'));
-    if (pv) lines.push(diagPad('预览', 10) + (pv.hidden ? '关闭' : (pv.maxed ? '放大/全屏' : '浮窗 ' + preview.mode)));
     lines.push(diagPad('UA', 10) + (navigator.userAgent || '').slice(0, 120));
     return lines.join('\n');
   }
@@ -1305,23 +616,6 @@
   /* --------------------------------------------------------------- 推流 */
 
   // 上一次开播用的参数：弹窗里的密钥用完即清（不留 DOM），重开播要用这份副本。
-  var lastStartParams = null;
-
-  /**
-   * 等服务端把上一个会话放掉再重开：limit 是「同一来源最多 N 路」，
-   * 停流到服务端清理有几百毫秒延迟，立刻重开会收到「同一来源的推流数已达上限」。
-   */
-  function waitSessionsCleared(done) {
-    var tries = 0;
-    (function poll() {
-      if (tries++ > 15) { done(); return; }      // 约 6 秒后放弃等待，让 start() 自己报错
-      api('/live/api/sessions').then(function (data) {
-        var n = data && data.sessions ? data.sessions.length : 0;
-        if (!n) { done(); return; }
-        setTimeout(poll, 400);
-      }).catch(function () { setTimeout(poll, 400); });
-    })();
-  }
 
   /** 校验失败时把弹窗重新打开，否则 setMessage 写在关着的弹窗里，用户看不到原因。 */
   function ensureDialogOpen() {
@@ -1379,52 +673,34 @@
     startButton.disabled = true;
     setMessage('正在创建推流会话…');
 
-    var size = currentCanvasSize();
-    var auto = autoProfile(size ? size.width : 1280, size ? size.height : 720, p);
-    var fps = auto.fps;
-    var height = auto.height;
-    var mode = selectMode.value;
-    var canvasMode = mode === 'canvas' || !canTab;
-    var hybrid = !canvasMode && mode === 'hybrid';
-    var pageMode = !canvasMode && mode === 'page';
-    // canvas 直采不包含音频；hybrid/page 用标签页音轨做声音。
-    var wantAudio = canvasMode ? false : (hybrid || pageMode ? true : inputAudio.checked);
-    // canvas 直采没有系统选择框，可以立刻进全屏（让浏览器标签栏/任务栏让出空间）。
-    // 带 getDisplayMedia 的模式不行：「允许共享此标签页」弹框会让浏览器退出全屏，
-    // 结果就是刚开始 1080p、一确认就掉 720p。那种模式交给悬浮条的「全屏」按钮。
-    if (canvasMode) requestPageFullscreen();
-    var stream = null; // 失败时要主动关掉，否则浏览器顶部会一直挂着「共享中」
+    var fps = 30;                                  // 帧率固定 30（60fps 要双倍码率，默认不冒险）
+    startButton.disabled = true;
+    var wantAudio = canTab && inputAudio.checked;
 
     try {
+      // replace：重开时把旧会话一起顶掉（否则会撞「同一来源的推流数已达上限」）
       var created = await api('/live/api/sessions', {
         method: 'POST',
         body: JSON.stringify({
           targets: [{ provider: mainProvider.id, key: key }].concat(extraTargets),
-          height: height,
+          height: Math.min(p.maxHeight, 1080),
           fps: fps,
-          bitrateKbps: auto.bitrateKbps,
-          audio: wantAudio
+          bitrateKbps: p.maxBitrateKbps,
+          audio: wantAudio,
+          replace: pendingReplaceId
         })
       });
-      lastStartParams = {
-        mode: selectMode.value,
-        provider: mainProvider.id,
-        key: key,
-        provider2: providers.length > 1 ? providers[1].id : '',
-        key2: (inputKey2 && providers.length > 1) ? inputKey2.value.trim() : ''
-      };
-      inputKey.value = '';
-      if (inputKey2) inputKey2.value = '';
 
-      if (canvasMode) {
-        setMessage('正在采集游戏画面…');
-        stream = await captureCanvasStream(fps);
-      } else if (hybrid) {
-        // 画面：canvas（只含游戏区域）；声音：标签页音频（浏览器唯一能给到游戏声音的途径）。
-        var canvasStream = await captureCanvasStream(fps);
+      pendingReplaceId = null;
+      setMessage('正在采集游戏画面…');
+      var canvasStream = await captureCanvasStream(fps);
+      var stream = canvasStream;
+
+      if (wantAudio) {
+        // 画面永远取 canvas（同源、干净、不需要选择框）；声音只能靠标签页采集拿到。
         setMessage('请选择要共享音频的标签页（选当前标签页并勾选「分享标签页音频」）…');
         var tabStream = await navigator.mediaDevices.getDisplayMedia({
-          video: { frameRate: fps, width: { max: 1920 }, height: { max: height } },
+          video: true,
           audio: true,
           preferCurrentTab: true,
           selfBrowserSurface: 'include',
@@ -1434,51 +710,18 @@
         var tabAudio = tabStream.getAudioTracks();
         tabStream.getVideoTracks().forEach(function (t) { try { t.stop(); } catch (e) { } });
         if (!tabAudio.length) {
-          setMessage('浏览器没有给到标签页音频，本次直播只推游戏画面（无声音）。', true);
+          setMessage('浏览器没有给到标签页音频，本次直播只推画面（无声音）。', true);
           wantAudio = false;
-          stream = canvasStream;
         } else {
           stream = new MediaStream([canvasStream.getVideoTracks()[0]].concat(tabAudio));
           stream.__size = canvasStream.__size;
         }
-      } else if (pageMode) {
-        // 拍整个「播放壳」：游戏 + 工具栏，编码前按 shell 外接矩形裁剪，去掉页面背景。
-        setMessage('请选择当前标签页，并勾选「分享标签页音频」…');
-        stream = await navigator.mediaDevices.getDisplayMedia({
-          video: { frameRate: fps },
-          audio: true,
-          preferCurrentTab: true,
-          selfBrowserSurface: 'include',
-          surfaceSwitching: 'exclude',
-          systemAudio: 'exclude'
-        });
-        if (!stream.getAudioTracks().length) {
-          setMessage('没有拿到标签页音频，本次直播只推画面。', true);
-          wantAudio = false;
-        }
-        var shellEl = document.querySelector(cfg.shellSelector || '#shell');
-        if (!shellEl) {
-          throw new Error('找不到播放壳容器（' + (cfg.shellSelector || '#shell') + '）');
-        }
-        stream.__crop = shellEl;
-      } else {
-        setMessage('请选择要直播的标签页（勾选「分享音频」以带上游戏声音）…');
-        stream = await navigator.mediaDevices.getDisplayMedia({
-          video: { frameRate: fps, width: { max: 1920 }, height: { max: height } },
-          audio: wantAudio,
-          preferCurrentTab: true,
-          selfBrowserSurface: 'include',
-          surfaceSwitching: 'exclude',
-          systemAudio: 'exclude'
-        });
       }
 
-      if (!canvasMode) requestPageFullscreen(true);   // 选择框关掉后能进就进，进不去靠悬浮条按钮
+      requestPageFullscreen(true);   // 选择框关掉后再补一次全屏（进不去就靠悬浮条按钮）
       await beginPush(created, stream, wantAudio);
     } catch (e) {
-      if (stream) {
-        try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e2) { }
-      }
+      console.error('[webmc-live] start failed:', e && e.message, e && e.stack);
       startButton.disabled = false;
       setMessage(errorText(e), true);
       ensureDialogOpen();
@@ -1493,13 +736,6 @@
     var fallback = stream.__size || {};
     var srcW = settings.width || fallback.width || 1280;
     var srcH = settings.height || fallback.height || 720;
-
-    var cropEl = stream.__crop || null;
-    if (cropEl) {
-      var crop = cropRect(cropEl, settings, stream);
-      srcW = crop.width;
-      srcH = crop.height;
-    }
 
     var p = provider();
     var auto = autoProfile(srcW, srcH, p);
@@ -1552,7 +788,6 @@
       timer: 0,
       tierChangePending: null
     };
-    syncPreviewMode();          // 开播 → 预览自动从「仅采集」切到「编码后画质」
 
     // 等服务端「平台连接成功」再开始发数据，避免连接期间把缓冲撑满
     var pumped = false;
@@ -1560,7 +795,7 @@
       if (pumped) return;
       pumped = true;
       if (live.pumpTimeout) { clearTimeout(live.pumpTimeout); live.pumpTimeout = 0; }
-      pump(videoConfig, audioConfig, encW, encH, auto.fps, stream.__crop || null);
+      pump(videoConfig, audioConfig, encW, encH, auto.fps);
     }
     ws.onopen = function () {
       setMessage('已连接服务端，正在等待平台确认（最多 20 秒）…');
@@ -1581,7 +816,6 @@
     };
 
     live.timer = setInterval(flush, 120);
-    if (inputHidebar.checked && shell) shell.classList.add('live-hidebar');
     fab.hidden = false;
     fabText.textContent = '正在连接…';
     button.classList.add('live-on');
@@ -1596,7 +830,7 @@
     });
   }
 
-  function pump(videoConfig, audioConfig, width, height, fps, cropEl) {
+  function pump(videoConfig, audioConfig, width, height, fps) {
     var state = live;
     var videoBase = -1;
     var audioBase = -1;
@@ -1622,7 +856,6 @@
         state.pending.push(flvTag(9, 0, concat([new Uint8Array([0x17, 0, 0, 0, 0]), state.avcC])));
         maybeSendMetadata();
       }
-      feedPreviewVideo(chunk, state.decoderConfig, data);
       var key = chunk.type === 'key';
       state.pending.push(flvTag(9, ts, concat([new Uint8Array([key ? 0x17 : 0x27, 0x01, 0, 0, 0]), data])));
       state.pendingBytes += data.length;
@@ -1686,25 +919,12 @@
     /* ---- 画面：MediaStreamTrackProcessor（无则退回 <video> + rVFC） ---- */
     var videoTrack = state.stream.getVideoTracks()[0];
 
-    var reconfiguring = false;
     /**
-     * 中途改分辨率 = 换 SPS/PPS + 关键帧。YouTube / B 站的转码链路对此很敏感：
-     * 实测 1080p → 720p 之后播放端直接变成彩条 + 灰块的失步画面（整场废掉）。
-     * 所以默认**整场固定分辨率**，源尺寸变了只提示并给出「重开」按钮。
-     */
-    var MID_STREAM_RESIZE = false;
-
-    /**
-     * 画面尺寸变化（例如用户把游戏全屏）时，按新尺寸重新选档并重配编码器。
-     * 必须重新选 codec（1080p 需要 level 4.0），并重发 AVC 序列头，否则解码器还按老参数解。
+     * 整场分辨率固定：中途换分辨率 = 换 SPS/PPS + 关键帧，YouTube/B 站的转码链路会直接花屏。
+     * 源变大（例如刚进全屏）时只挂一个「待重开」标记，悬浮条给出「用 1080p 重开」按钮。
      */
     function maybeReconfigure(srcW, srcH) {
-      if (reconfiguring || !state.videoEncoder || !srcW || !srcH) return;
-      // 预览全屏/放大期间视口可能变化（浏览器 UI 消失、shell 尺寸变化），这不是用户在调画面，
-      // 编码档位不要跟着跳。
-      if (previewMaxed()) return;
-      var now = Date.now();
-      if (now - state.lastReconfigureAt < 8000) return;
+      if (!srcW || !srcH) return;
       var limits = provider();
       var desired = autoProfile(srcW, srcH, limits);
       var aspectNow = width / height;
@@ -1714,48 +934,15 @@
         if (live && live.tierChangePending) live.tierChangePending = null;
         return;
       }
-      if (!MID_STREAM_RESIZE) {
-        // 只有「变大」才提示重开（升档有意义）；变小就保持原档 + 等比缩放留黑边（Esc 退出全屏属于这种）
-        if (desired.height > height) {
-          if (live && (!live.tierChangePending || live.tierChangePending.height !== desired.height)) {
-            live.tierChangePending = { width: desired.width, height: desired.height };
-            console.info('[webmc-live] 源变大 → 现在可推 ' + desired.height + 'p；'
-              + '中途改分辨率会让平台解码失步，请点悬浮条「重开」');
-          }
-        } else if (live && live.tierChangePending) {
-          live.tierChangePending = null;
+      if (desired.height > height) {
+        if (live && (!live.tierChangePending || live.tierChangePending.height !== desired.height)) {
+          live.tierChangePending = { width: desired.width, height: desired.height };
+          console.info('[webmc-live] 源变大 → 现在可推 ' + desired.height + 'p；'
+            + '中途改分辨率会让平台解码失步，请点悬浮条「重开」');
         }
-        return;
+      } else if (live && live.tierChangePending) {
+        live.tierChangePending = null;
       }
-      // 只在明显变化时动（升档，或降两档以上），避免抖
-      if (desired.height < height && (height - desired.height) < 360) return;
-      reconfiguring = true;
-      pickVideo(desired.width, desired.height, desired.fps, desired.bitrateKbps).then(function (picked) {
-        reconfiguring = false;
-        if (!picked || !state.videoEncoder) return;
-        try {
-          state.videoConfig = picked.config;
-          var oldEncoder = state.videoEncoder;
-          state.videoEncoder = null;
-          try { oldEncoder && oldEncoder.close(); } catch (e2) { }
-          state.avcC = null;
-          state.videoSeqSent = false; // 让新的编码器重新给出序列头
-          state.lastKeyTs = -1e9;
-          createVideoEncoder(picked.config);
-          width = picked.width;
-          height = picked.height;
-          state.encodeTag = picked.height + 'p';
-          state.bitrateUsed = desired.bitrateKbps;
-          state.auto = { minKbps: desired.minKbps, maxKbps: desired.maxKbps, targetKbps: desired.bitrateKbps, fps: desired.fps };
-          state.lastReconfigureAt = Date.now();
-          console.info('[webmc-live] reconfigure ->', picked.width + 'x' + picked.height, desired.bitrateKbps + 'kbps');
-        } catch (e) {
-          console.warn('[webmc-live] reconfigure failed:', e && e.message);
-        }
-      }).catch(function (e) {
-        reconfiguring = false;
-        console.warn('[webmc-live] reconfigure pick failed:', e && e.message);
-      });
     }
 
     /**
@@ -1773,12 +960,7 @@
       var t = state.stream && state.stream.getVideoTracks()[0];
       var settings = t && t.getSettings ? t.getSettings() : null;
       if (settings) state.lastSettings = settings;
-      if (cropEl && settings) {
-        var rect = cropRect(cropEl, settings, state.stream);
-        maybeReconfigure(rect.width, rect.height);
-        return;
-      }
-      // canvas 直采时直接读 DOM 里的 canvas 尺寸，比 track.getSettings() 更及时可靠
+      // 直接读 DOM 里的 canvas 尺寸，比 track.getSettings() 更及时可靠
       // （游戏切全屏后 canvas 会立刻变大，但轨道 settings 可能要等下一帧）。
       var c = currentCanvasSize();
       if (c && c.width && c.height) {
@@ -1828,28 +1010,14 @@
       if (key) state.lastKeyTs = rel;
       var target = source;
       try {
-        var needCanvas = !!cropEl || source.width !== width || source.height !== height;
+        var needCanvas = source.width !== width || source.height !== height;
         if (needCanvas) {
           if (!state.canvas) {
             state.canvas = new OffscreenCanvas(width, height);
             state.ctx = state.canvas.getContext('2d', { alpha: false, desynchronized: true });
           }
-          if (cropEl) {
-            // 只画「播放壳」这一块：游戏 + 工具栏
-            var rect = cropRect(cropEl, state.lastSettings || {}, state.stream);
-            maybeReconfigure(rect.width, rect.height);
-            var sRatio = Math.min(width / rect.width, height / rect.height);
-            var dW = Math.max(2, Math.round(rect.width * sRatio));
-            var dH = Math.max(2, Math.round(rect.height * sRatio));
-            var dX = Math.round((width - dW) / 2);
-            var dY = Math.round((height - dH) / 2);
-            if (dX > 0 || dY > 0) {
-              state.ctx.fillStyle = '#000';
-              state.ctx.fillRect(0, 0, width, height);
-            }
-            state.ctx.drawImage(source, rect.x, rect.y,
-              Math.max(2, rect.width), Math.max(2, rect.height), dX, dY, dW, dH);
-          } else {
+          {
+            // 源尺寸 ≠ 编码尺寸          } else {
             // 源尺寸 ≠ 编码尺寸（Esc 退出全屏 / 改窗口）时等比缩放 + 上下黑边，
             // 不要直接拉伸，否则画面会被压扁。
             var fit = Math.min(width / source.width, height / source.height);
@@ -1955,10 +1123,10 @@
       if (live.state !== 'live') setTimeout(focusGame, 0);
       live.state = 'live';
       fabText.textContent = (live.encodeTag ? live.encodeTag + ' · ' : '') + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps';
-      if (fabFull) fabFull.hidden = !!document.fullscreenElement;
-      if (fabRestart) {
-        fabRestart.hidden = !live.tierChangePending;
-        if (live.tierChangePending) fabRestart.textContent = '用 ' + live.tierChangePending.height + 'p 重开';
+      if (fabAction) {
+        var needFull = !document.fullscreenElement;
+        fabAction.hidden = !needFull && !live.tierChangePending;
+        fabAction.textContent = needFull ? '全屏' : ('用 ' + live.tierChangePending.height + 'p 重开');
       }
       updateFabTitle(live.encodeTag, stats.kbps);
       setMessage('推流中：' + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps');
@@ -2005,8 +1173,6 @@
       try { encoder.close(); } catch (e) { /* ignore */ }
     });
     state.stream.getTracks().forEach(function (track) { try { track.stop(); } catch (e) {} });
-    if (shell) shell.classList.remove('live-hidebar');
-    syncPreviewMode();          // 停播 → 预览自动切回「仅采集」，不用手动重开
     fab.hidden = true;
     button.classList.remove('live-on');
     startButton.disabled = false;
@@ -2050,41 +1216,29 @@
   document.getElementById('live-cancel').addEventListener('click', closeDialog);
   selectProvider.addEventListener('change', refreshLimits);
   if (selectProvider2) selectProvider2.addEventListener('change', refreshLimits);
-  selectMode.addEventListener('change', syncMode);
   form.addEventListener('submit', function (event) {
     event.preventDefault();
     start();
   });
   document.getElementById('live-fab-stop').addEventListener('click', function () { stop('已停止直播'); });
-  // 屏幕共享的「允许共享此标签页」弹框会让浏览器退出全屏，而之后浏览器又在页面顶部
-  // 强制加一条「正在共享此标签页」的条子；这时只能靠用户再点一次（点击手势才允许全屏）。
-  var fabFull = document.getElementById('live-fab-full');
-  if (fabFull) fabFull.addEventListener('click', function () { requestPageFullscreen(); focusGame(); });
-  // 源尺寸变了（比如刚进了全屏）→ 允许一键按新档位重开一场
-  var fabRestart = document.getElementById('live-fab-restart');
-  if (fabRestart) {
-    fabRestart.addEventListener('click', function () {
-      var params = lastStartParams;
-      if (!params) { ensureDialogOpen(); return; }
-      var tag = (live && live.tierChangePending) ? live.tierChangePending.height + 'p' : '';
-      // 把参数写回弹窗控件，start() 才能照常走校验
-      try {
-        selectMode.value = params.mode;
-        selectMode.dispatchEvent(new Event('change'));
-        selectProvider.value = params.provider;
-        selectProvider.dispatchEvent(new Event('change'));
-        if (selectProvider2) {
-          selectProvider2.value = params.provider2 || '';
-          selectProvider2.dispatchEvent(new Event('change'));
-        }
-      } catch (e) { }
-      inputKey.value = params.key || '';
-      if (inputKey2) inputKey2.value = params.key2 || '';
+  // 悬浮条只留两个键：一个「智能动作」（未全屏→全屏；已全屏且能升档→重开）+「停止」。
+  // 为什么非要用户再点一次：屏幕共享的授权弹框会让浏览器退出全屏，而全屏请求只能落在点击手势里。
+  var fabAction = document.getElementById('live-fab-action');
+  if (fabAction) {
+    fabAction.addEventListener('click', function () {
+      if (!live) { ensureDialogOpen(); return; }
+      if (!document.fullscreenElement) {
+        requestPageFullscreen();
+        focusGame();
+        return;
+      }
+      if (!live.tierChangePending) return;
+      var tag = live.tierChangePending.height + 'p';
+      var oldId = live.id;
       stop('按新分辨率重开');
-      waitSessionsCleared(function () {
-        start();
-        if (tag) setMessage('已按 ' + tag + ' 重新开播');
-      });
+      pendingReplaceId = oldId;
+      start();
+      setMessage('已按 ' + tag + ' 重新开播');
       focusGame();
     });
   }
@@ -2102,7 +1256,6 @@
       live: true, state: live.state, bytes: live.bytes, dropped: live.dropped,
       pendingBytes: live.pendingBytes, encoders: live.encoders.length,
       videoSeqSent: live.videoSeqSent, audioSeqSent: live.audioSeqSent,
-      preview: { hidden: !!(previewPanel && previewPanel.hidden), mode: preview.mode, calls: preview.calls || 0, outs: live.videoOutputs || 0, frames: preview.frames, fps: preview.fps, decoder: preview.decoder ? preview.decoder.state : null, descKey: preview.descKey },
       encode: live.videoConfig ? { codec: live.videoConfig.codec, width: live.videoConfig.width, height: live.videoConfig.height, bitrate: live.videoConfig.bitrate } : null,
       metaSent: live.metaSent, avcC: !!live.avcC, noConfig: live.noConfig || 0,
       wsState: live.ws && live.ws.readyState, buffered: live.ws && live.ws.bufferedAmount,
@@ -2115,7 +1268,8 @@
         return {
           canvas: currentCanvasSize(),
           track: st ? { width: st.width, height: st.height } : null,
-          encoded: live.videoConfig ? { width: live.videoConfig.width, height: live.videoConfig.height } : null
+          encoded: live.videoConfig ? { width: live.videoConfig.width, height: live.videoConfig.height } : null,
+          tierChangePending: live.tierChangePending || null
         };
       })()
     };
@@ -2123,6 +1277,6 @@
 
   fillProviders();
   refreshLimits();
-  syncMode();
+  syncAudio();
   button.hidden = false;
 })();

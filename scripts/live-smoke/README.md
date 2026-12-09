@@ -33,7 +33,7 @@ ffmpeg -hide_banner -loglevel warning -listen 1 \
 node scripts/live-smoke/e2e.mjs \
   --url 'http://127.0.0.1:8430/play?version=26.3&token=devtoken' \
   --key 'rtmp://127.0.0.1:19350/live/testkey' \
-  --mode canvas
+  
 
 # 5) 校验收到的流
 ffprobe -hide_banner -loglevel error -show_entries stream=codec_name,width,height \
@@ -43,7 +43,7 @@ ffprobe -hide_banner -loglevel error -show_entries stream=codec_name,width,heigh
 期望：第 4 步输出 `"ok": true`、`debug.state = "live"`、`debug.bytes > 0`；
 第 5 步输出 `codec_name=h264`（canvas 模式没有音频，所以只有视频流）。
 
-`--mode tab` 会走 `getDisplayMedia`，无头浏览器下需要额外授权参数，一般留给真机手动验收。
+`--audio` 会勾上「带上游戏声音」（走 `getDisplayMedia`），无头浏览器下需要额外授权参数，一般留给真机手动验收；默认不勾，纯 canvas 采集。
 
 ## 已知边界
 
@@ -64,13 +64,3 @@ cp scripts/live-smoke/fake-client-hd.html /tmp/webmc-smoke/versions/26.3-hd/clie
 `avc1.4d401f` 是 Main **3.1**（最高 720p），1080p 必须用 level 4.0（`avc1.4d4028`/`avc1.640028`），
 否则 `isConfigSupported` 恒为 false，页面只会报「不支持 H.264 编码」。
 
-## 三种采集模式
-
-| `--mode` | 视频范围 | 声音 | 备注 |
-|---|---|---|---|
-| `hybrid`（默认推荐） | 只含游戏 canvas | ✅（标签页音频） | canvas 画面 + getDisplayMedia 音轨 |
-| `canvas` | 只含游戏 canvas | ❌ | 无弹框 |
-| `tab` | 整个标签页 | ✅ | 需要浏览器授权 |
-
-`--mode tab` / `hybrid` 在无头浏览器里需要 `--auto-select-tab-capture-source-by-title`
-与 `--enable-usermedia-screen-capturing`（脚本不自动加，便于区分“浏览器没授权”和“代码有问题”）。

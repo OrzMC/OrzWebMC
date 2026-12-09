@@ -26,6 +26,8 @@ data class CreateSessionRequest(
     val fps: Int? = null,
     val bitrateKbps: Int? = null,
     val audio: Boolean = true,
+    /** 重开播时带上旧会话 id：先把它停掉再建，避免撞「同一来源的推流数已达上限」。 */
+    val replace: String? = null,
 )
 
 /** 创建结果：成功带上「一次性推流地址」，失败带用户可读原因与 HTTP 状态。 */
@@ -73,7 +75,10 @@ class SessionManager(
             return CreateSessionResult.Rejected(400, "最多同时推到 ${config.maxTargetsPerSession} 个平台")
         }
 
-        val resolved = mutableListOf<ResolvedTarget>()
+        // 重开：先把上一次的会话收掉（同 IP 限额默认是 1，否则会直接被拒）
+    request.replace?.trim()?.takeIf { it.isNotEmpty() }?.let { stop(it) }
+
+    val resolved = mutableListOf<ResolvedTarget>()
         for (item in requested) {
             val provider = catalog.byId(item.provider.trim())
                 ?: return CreateSessionResult.Rejected(400, "未知直播平台：${item.provider}")

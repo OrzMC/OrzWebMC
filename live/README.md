@@ -56,8 +56,8 @@ val sessions2 = SessionManager(cfg, ProviderCatalog.default(cfg)) { target -> My
 
 ## 与宿主的约定
 
-- 配置里 `iframeSelector` / `shellSelector` 指定「游戏 iframe」与「播放壳容器」，默认 `#game` / `#shell`。
-  canvas 直采模式靠前者拿同源 canvas；后者用于「推流时隐藏工具栏」。
+- 配置里 `iframeSelector` 指定「游戏 iframe」，默认 `#game`：画面固定取同源 iframe 里的 canvas。
+  （`shellSelector` 现在只用于播放壳整页全屏，不再参与采集。）
 - 前端资源是内联注入的 `<style>/<script>`，宿主只需要在播放壳里放好按钮/弹窗的插入位置。
 - `window.__webmcLiveDebug()` 是排障钩子（推流中返回状态、字节数、编码器/序列头状态）。
 
