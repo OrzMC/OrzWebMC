@@ -146,10 +146,13 @@
    * 平台「建议目标码率」（Studio 会按这个值判断高/低）：
    * YouTube 实测：1080p30 ≈ 6800（我们取 6000 留余量）、720p30 ≈ 2500、480p ≈ 1500。
    */
-  function recommendedBitrate(height, fps, max) {
+  function recommendedBitrate(height, fps, max, providerId) {
     var rec;
-    if (height >= 1080) rec = fps >= 60 ? 8000 : 6000;
-    else if (height >= 720) rec = fps >= 60 ? 4000 : 2500;
+    if (height >= 1080) {
+      // YouTube Studio 对 1080p30 明确建议 6800 kbps（官方表 4500–9000）；B 站 1080p 建议 4000–6000
+      rec = fps >= 60 ? (providerId === 'bilibili' ? 8000 : 9000)
+        : (providerId === 'bilibili' ? 6000 : 6800);
+    } else if (height >= 720) rec = fps >= 60 ? 4000 : 2500;
     else rec = 1500;
     return Math.min(rec, max);
   }
@@ -159,7 +162,7 @@
     youtube: {
       480: { 30: [500, 2000] },
       720: { 30: [1500, 4000], 60: [2250, 6000] },
-      1080: { 30: [3000, 6000], 60: [4500, 9000] }
+      1080: { 30: [4500, 9000], 60: [4500, 9000] }
     },
     bilibili: {
       480: { 30: [500, 2000] },
@@ -214,14 +217,15 @@
    */
   function autoProfile(srcW, srcH, p, maxHeight) {
     var tier = Math.min(p.maxHeight, maxHeight || 1080);
-    var sw = srcW || 1280;
-    var sh = srcH || 720;
-    var w = Math.round(sw * tier / sh / 2) * 2;
+    // 编码尺寸**固定 16:9**（1920×1080 / 1280×720 / 854×480），与源比例无关：
+    // 平台只认标准分辨率，按源比例算宽度会推出 1670×1080 这种怪尺寸（平台不给 1080 档，
+    // 画面还会被上下补黑边）。源不是 16:9 时由 encodeFrame 等比缩放 + 居中补黑边（OBS 同款做法）。
+    var w = Math.round(tier * 16 / 9 / 2) * 2;
     if (w > 1920) w = 1920;
     if (w < 2) w = 2;
     var fps = 30;
     var range = recommendedRange(p, tier, fps);
-    var target = recommendedBitrate(tier, fps, p.maxBitrateKbps);
+    var target = recommendedBitrate(tier, fps, p.maxBitrateKbps, p.id);
     var bitrate = Math.max(range[0], Math.min(target, range[1]));
     return { width: w, height: tier, fps: fps, bitrateKbps: bitrate, minKbps: range[0], maxKbps: range[1] };
   }
@@ -253,7 +257,8 @@
       + (profile.bitrateKbps / 1000).toFixed(1) + ' Mbps · 画面 ' + src
       + (upscaled ? ' → ' + profile.width + '×' + profile.height : '')
       + (offRatio ? '（比例 ' + aspect.toFixed(2) + ':1）' : '');
-    var tip = '固定按 ' + profile.height + 'p（平台主流规格）推流';
+    var tip = '固定按 ' + profile.height + 'p / ' + profile.width + '×' + profile.height
+      + '（16:9，平台主流规格）推流';
     if (upscaled) {
       tip += '；当前画面只有 ' + src + '，会等比放大到 ' + profile.height
         + 'p（细节不会增加）。想更清晰就点工具栏「全屏」或按 F11 让画面铺满屏幕';
