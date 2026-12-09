@@ -774,7 +774,7 @@
     var canvas = doc && doc.querySelector('canvas');
     if (!canvas || typeof canvas.captureStream !== 'function') {
       setMessage('本地预览：找不到可采集的游戏画面（跨域或不支持 canvas 预览）', true);
-      return;
+      return false;
     }
     showPreview('raw');
     preview.rawStream = canvas.captureStream(30);
@@ -813,6 +813,25 @@
       preview.rawRaf = requestAnimationFrame(draw);
     };
     preview.rawRaf = requestAnimationFrame(draw);
+    return true;
+  }
+
+  /**
+   * 让预览模式自动跟随推流状态：开播 → 「编码后画质」，停播 → 「仅采集」。
+   * 不这样同步的话，预览会一直停在打开时的模式（开播后还看采集、停播后冻在最后一帧）。
+   */
+  function syncPreviewMode() {
+    if (!previewPanel || previewPanel.hidden) return;
+    var wantEncoded = !!(live && live.state);
+    if (wantEncoded && preview.mode !== 'encoded') {
+      stopRawPreview();
+      if (showPreview('encoded')) setPreviewStats('等待编码帧…');
+      return;
+    }
+    if (!wantEncoded && preview.mode !== 'raw') {
+      stopEncodedPreview();
+      if (!startRawPreview()) hidePreview();   // 采集不到画面就收起，别留个空窗
+    }
   }
 
   function togglePreview() {
@@ -1298,6 +1317,7 @@
       stopReason: null,
       timer: 0
     };
+    syncPreviewMode();          // 开播 → 预览自动从「仅采集」切到「编码后画质」
 
     // 等服务端「平台连接成功」再开始发数据，避免连接期间把缓冲撑满
     var pumped = false;
@@ -1708,7 +1728,7 @@
     });
     state.stream.getTracks().forEach(function (track) { try { track.stop(); } catch (e) {} });
     if (shell) shell.classList.remove('live-hidebar');
-    if (preview.mode === 'encoded') hidePreview();
+    syncPreviewMode();          // 停播 → 预览自动切回「仅采集」，不用手动重开
     fab.hidden = true;
     button.classList.remove('live-on');
     startButton.disabled = false;

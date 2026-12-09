@@ -472,6 +472,10 @@ __webmcLiveDebug().encode
 | 推流中 | 打开/关闭「编码后画质」预览 | 把 **已编码的 H.264** 用 `VideoDecoder` 解回来播放 —— 与观众看到的一致（码率低时能看到块效应） | 0（不新增请求） |
 | 未推流 | 打开/关闭「仅采集」预览 | 直接预览同源 canvas（不编码、不建会话、不连 RTMP） | **0**（服务端完全不知情） |
 
+**模式自动跟随推流状态**（`syncPreviewMode()`）：预览开着的时候开播 → 自动切到「编码后画质」并重建解码器；
+停播（用户点停止、平台断开、推流异常）→ 自动切回「仅采集」**而不是关掉窗口**。
+以前是开窗时定死模式、停播时直接 `hidePreview()`，所以必须来回按两次快捷键才能看到最新状态。
+
 实现要点：
 
 - 预览面板是一个**像普通窗口一样可拖动/缩放**的浮窗，默认停在右下角（560px 宽），
@@ -538,6 +542,7 @@ node scripts/live-smoke/e2e.mjs --url … --key … --mode canvas --preview
 | 画面 | `.live-preview-stage` 用 flex 撑满剩余空间，canvas 由 `fitPreviewCanvas()` 按 `min(宽比, 高比)` 居中摆放（多余空间留黑边），比例永不拉伸 |
 | 全屏 | 优先 Fullscreen API，失败退化成 `.max`（铺满窗口）；进入前先清掉内联几何，退出后按存的 geo 还原 |
 | 兜底 | `lostpointercapture` / `pointercancel` / `window.blur` 都会结束手势并复位（避免 transform 残留） |
+| 模式同步 | `syncPreviewMode()` 挂在「`live` 对象建立后」和 `stop()` 两处；预览隐藏时不做任何事；切 `raw` 失败（找不到 canvas）则收起窗口 |
 
 ---
 
