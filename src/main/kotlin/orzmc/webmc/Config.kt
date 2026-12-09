@@ -63,6 +63,8 @@ data class Config(
                 maxBitrateKbps = env("WEBMC_STREAM_MAX_BITRATE")?.toIntOrNull()?.coerceIn(500, 20_000) ?: 9000,
                 // 抖动容忍：队列满不再断流，只会丢到下一个关键帧（默认 8 MB ≈ 9 秒）
                 queueBytes = (env("WEBMC_STREAM_QUEUE_MB")?.toIntOrNull()?.coerceIn(1, 64) ?: 8) * 1024 * 1024,
+                // 把浏览器的突发摊平再发给平台（关键帧是平均帧的 20 倍，X 缓冲薄会被灌卡）
+                pace = env("WEBMC_STREAM_PACE")?.trim() != "0",
             )
         }
 
