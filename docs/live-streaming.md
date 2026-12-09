@@ -864,10 +864,13 @@ curl -s -H 'X-Live-Token: <token>' http://127.0.0.1:8300/api/health
 du -sh webmc-data/logs
 ```
 
-## 17. 发版清单（维护者手动触发；2026-12-09 验收通过但暂不发版）
+## 17. 发版清单
 
-当前状态：分支 `feat/live-streaming`，PR #27，CI 绿、`mergeable`，版本号已设为 `0.2.0`。
-验收人已确认功能可用（1080p 推流、Esc 不退出全屏、工具栏热区唤出等），**发版动作留待维护者决定**。
+**当前状态：`0.2.0` 已发布（2026-12-09）** —— PR #27 squash 合并进 `main` → tag `v0.2.0` →
+`image.yml` 推送 `ghcr.io/orzmc/orzmc-webmc:0.2.0`（同时覆盖 `latest`），digest `sha256:61ca18da7f7c2966e184129e03d46f6d3fdbc0eab2af6878a89cf4576645bc10`；
+父仓库指针已 bump。
+
+发版按顺序执行：
 
 发版时按顺序执行：
 
@@ -881,6 +884,7 @@ git tag -a v0.2.0 -m "webmc 0.2.0: /play 直播推流（B 站 / YouTube）"
 git push origin v0.2.0
 
 # 3) 父仓库 OrzMC/OrzMC bump webmc 指针 + 更新 HANDOFF.md §1/§5
+# 4) 回填镜像 digest（docs/client-hosting-service.md §5 + 本节的「当前状态」）
 ```
 
 发版前建议再跑一次「干跑」：
