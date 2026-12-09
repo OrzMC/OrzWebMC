@@ -37,6 +37,8 @@
 
   var live = null;          // 当前推流状态
   var pendingReplaceId = null;  // 重开时要顶掉的旧会话 id
+  var forceOutputHeight = 0;    // 编码实测跟不上时，下次开播强制用这个高度
+  var autoDownscaled = false;   // 本次页面会话是否已自动降过档（避免来回跳）
   var hasEncoder = !!(window.VideoEncoder && window.VideoFrame);
   // 标签页采集（含声音）需要安全上下文：localhost / HTTPS。局域网 HTTP 下没有 mediaDevices。
   var canTab = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
@@ -158,8 +160,8 @@
    * - 源比 1080 大 → 等比缩小，宽度封顶 1920；
    * - 唯一例外：浏览器没有 1080p 硬件编码器时，beginPush() 退回 720p 保证不卡。
    */
-  function autoProfile(srcW, srcH, p) {
-    var tier = Math.min(p.maxHeight, 1080);
+  function autoProfile(srcW, srcH, p, maxHeight) {
+    var tier = Math.min(p.maxHeight, maxHeight || 1080);
     var sw = srcW || 1280;
     var sh = srcH || 720;
     var w = Math.round(sw * tier / sh / 2) * 2;
@@ -273,6 +275,27 @@
     if (typeof dialog.close === 'function') dialog.close();
     else dialog.removeAttribute('open');
     focusGame();
+  }
+
+  /* 推流中把顶部工具栏自动隐藏：鼠标 2.5 秒不动就淡出，动一下再出来。
+     这是「播放壳」的工具栏（刷新/小窗/直播），不是我们的直播悬浮条。 */
+  var barHideTimer = 0;
+
+  function showPlayBar(bar) {
+    if (!bar) return;
+    bar.classList.add('live-show');
+    clearTimeout(barHideTimer);
+    barHideTimer = setTimeout(function () { bar.classList.remove('live-show'); }, 2500);
+  }
+
+  function attachPlayBarAutoHide() {
+    var bar = document.querySelector('.play-bar');
+    if (!bar) return;
+    document.addEventListener('pointermove', function () {
+      if (!live) return;
+      showPlayBar(bar);
+    }, { passive: true });
+    if (live) showPlayBar(bar);
   }
 
   function focusGame() {
@@ -734,7 +757,7 @@
     var srcH = settings.height || fallback.height || 720;
 
     var p = provider();
-    var auto = autoProfile(srcW, srcH, p);
+    var auto = autoProfile(srcW, srcH, p, forceOutputHeight || 0);
     var encW = auto.width;
     var encH = auto.height;
     var bitrateUsed = auto.bitrateKbps;
@@ -830,6 +853,8 @@
     fab.hidden = false;
     fabText.textContent = '正在连接…';
     button.classList.add('live-on');
+    if (shell) shell.classList.add('live-streaming');
+    attachPlayBarAutoHide();
     updateFabTitle(encH + 'p', bitrateUsed);
     startButton.disabled = false;
     closeDialog();
@@ -948,8 +973,37 @@
     function tick() {
       adaptBitrate();
     }
+    /**
+     * 编码跟不上（实测出片速率远低于 30fps）时，1080p 会让平台看到「几乎没画面」的流
+     * （Studio 会提示比特率远低于建议值）。这里自动降一档 720p 重开，只做一次。
+     */
+    var lowFpsChecks = 0;
+    function watchdogEncodeFps() {
+      if (autoDownscaled || height <= 720) return;
+      var elapsed = Date.now() - (state.startedAt || 0);
+      if (elapsed < 10000) return;          // 启动洪峰不判断
+      if (elapsed > 60000) return;          // 一分钟后就别折腾了
+      var fps = state.outputFps || 0;
+      if (fps < 12) {
+        lowFpsChecks++;
+      } else {
+        lowFpsChecks = 0;
+        return;
+      }
+      if (lowFpsChecks < 2) return;         // 连续两次（约 6 秒）
+      autoDownscaled = true;
+      forceOutputHeight = 720;
+      var oldId = state.id;
+      console.warn('[webmc-live] 编码跟不上（出片 ' + fps + '/s @' + height + 'p），自动降到 720p 重开');
+      stop('编码跟不上，已降到 720p 重开');
+      pendingReplaceId = oldId;
+      start();
+      setMessage('检测到 ' + height + 'p 编码跟不上（' + fps + ' fps），已自动降到 720p 重新开播。', true);
+    }
+
     function adaptBitrate() {
       if (!state.videoEncoder || !state.auto) return;
+      try { watchdogEncodeFps(); } catch (e) { }
       if (Date.now() - (state.startedAt || 0) < 10000) return;
       var enc = state.videoEncoder;
       // 只看「发不出去」：编码队列高是客户端 CPU 问题，降码率没用，别乱降。
@@ -1163,6 +1217,10 @@
     state.stream.getTracks().forEach(function (track) { try { track.stop(); } catch (e) {} });
     fab.hidden = true;
     button.classList.remove('live-on');
+    if (shell) shell.classList.remove('live-streaming');
+    var barEl = document.querySelector('.play-bar');
+    if (barEl) barEl.classList.remove('live-show');
+    clearTimeout(barHideTimer);
     startButton.disabled = false;
     if (reason) setMessage(reason, false);
     focusGame();
@@ -1206,6 +1264,9 @@
   if (selectProvider2) selectProvider2.addEventListener('change', refreshLimits);
   form.addEventListener('submit', function (event) {
     event.preventDefault();
+    // 用户手动开播 = 重新按 1080p 试（自动降档只针对本次会话）
+    forceOutputHeight = 0;
+    autoDownscaled = false;
     start();
   });
   document.getElementById('live-fab-stop').addEventListener('click', function () { stop('已停止直播'); });
