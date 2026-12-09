@@ -578,3 +578,32 @@ navigator.keyboard.lock(['Escape']);   // 只锁 Esc，其它键照旧给浏览�
 | 两个本地 RTMP 目标（同一条流） | 两边各收到 **321,907 B**，`ffprobe` 均为 `h264 + aac`，统计里两个 `connected=true` |
 | YouTube 假密钥 + 本地目标 | 会话 `live`，本地目标收到 1.5 MB；YouTube 目标 `connected=false`，错误为「平台在发布阶段关闭了连接…」 |
 | 浏览器 UI（主 custom + 副 YouTube 假密钥） | 摘要显示 `按 自定义 RTMP(S) + YouTube 直播 建议`，推流正常，副平台失败不影响主平台 |
+---
+
+## 17. 发版清单（维护者手动触发；2026-12-09 验收通过但暂不发版）
+
+当前状态：分支 `feat/live-streaming`，PR #27，CI 绿、`mergeable`，版本号已设为 `0.2.0`。
+验收人已确认功能可用（1080p 推流、Esc 不退出全屏、工具栏热区唤出等），**发版动作留待维护者决定**。
+
+发版时按顺序执行：
+
+```bash
+# 1) 合并 PR #27（squash）
+gh pr merge 27 --squash --delete-branch
+
+# 2) 打 tag → 触发 image.yml 推 ghcr 镜像
+git switch main && git pull --ff-only
+git tag -a v0.2.0 -m "webmc 0.2.0: /play 直播推流（B 站 / YouTube）"
+git push origin v0.2.0
+
+# 3) 父仓库 OrzMC/OrzMC bump webmc 指针 + 更新 HANDOFF.md §1/§5
+```
+
+发版前建议再跑一次「干跑」：
+
+```bash
+./gradlew test                      # :live 45 + webmc 12
+node scripts/live-smoke/e2e.mjs ... # 需要本地 ffmpeg + 无头浏览器
+scripts/win/run.sh -c '...'         # 真机 Windows 复核（可选）
+```
+
