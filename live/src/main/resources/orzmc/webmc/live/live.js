@@ -780,6 +780,12 @@
     return v;
   }
 
+  /**
+   * 诊断文本。原则：**每一行都要能指向一个可执行的判断**，重复信息合并。
+   *
+   * 分组：画面来源（分辨率之争）/ 编码（黑屏、掉帧、码率）/ 服务端资源（泄漏）/ 事件时间线 / 环境。
+   * 只在「有异常」时才出现的行：按源应推不一致、缩放了、编码队列堆积。
+   */
   function buildDiagText() {
     var lines = [];
     var size = currentCanvasSize();
@@ -788,70 +794,75 @@
     try { doc = frame && (frame.contentDocument || frame.contentWindow.document); } catch (e) { }
     var canvas = doc && doc.querySelector('canvas');
     var rect = canvas && canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : null;
-    var settings = (live && live.stream && live.stream.getVideoTracks()[0] && live.stream.getVideoTracks()[0].getSettings)
-      ? live.stream.getVideoTracks()[0].getSettings() : null;
+    var track = live && live.stream ? live.stream.getVideoTracks()[0] : null;
+    var settings = (track && track.getSettings) ? track.getSettings() : null;
 
-    lines.push(diagPad('视口', 10) + window.innerWidth + '×' + window.innerHeight
-      + '  @' + (window.devicePixelRatio || 1) + 'x'
-      + (document.fullscreenElement ? '  [全屏 ' + document.fullscreenElement.tagName.toLowerCase() + ']' : '  [非全屏]'));
-    lines.push(diagPad('屏幕', 10) + window.screen.width + '×' + window.screen.height
-      + '  可用 ' + window.screen.availWidth + '×' + window.screen.availHeight);
-    lines.push(diagPad('游戏 canvas', 10) + (canvas ? canvas.width + '×' + canvas.height : '未找到')
-      + (rect ? '  CSS ' + Math.round(rect.width) + '×' + Math.round(rect.height) : ''));
-    lines.push(diagPad('采集轨道', 10) + (settings && settings.width ? settings.width + '×' + settings.height : '—'));
+    /* ---- 画面来源：分辨率的三个真相（视口 → canvas → 采集轨道 → 实际编码） ---- */
+    lines.push(diagPad('视口', 8) + window.innerWidth + '×' + window.innerHeight
+      + ' @' + (window.devicePixelRatio || 1) + 'x'
+      + (document.fullscreenElement ? ' 全屏' : ' 窗口')
+      + ' · 屏幕 ' + window.screen.width + '×' + window.screen.height
+      + '（可用 ' + window.screen.availWidth + '×' + window.screen.availHeight + '）');
+    lines.push(diagPad('canvas', 8) + (canvas ? canvas.width + '×' + canvas.height : '未找到')
+      + (rect ? '（CSS ' + Math.round(rect.width) + '×' + Math.round(rect.height) + '）' : '')
+      + ' · 采集轨道 ' + (settings && settings.width ? settings.width + '×' + settings.height : '—'));
+
+    /* ---- 编码：唯一一份「配置 + 实测」---- */
     if (live && live.videoConfig) {
-      lines.push(diagPad('实编码', 10) + live.videoConfig.width + '×' + live.videoConfig.height
-        + '  ' + live.videoConfig.codec + '  ' + Math.round((live.videoConfig.bitrate || 0) / 1000) + ' kbps');
-    } else {
-      lines.push(diagPad('实编码', 10) + '—（未开播）');
-    }
-    if (live) {
-      var enc = live.videoEncoder;
-      lines.push(diagPad('丢帧率', 10) + (live.framesIn ? Math.round((live.dropped || 0) * 100 / live.framesIn) + '%' : '—')
-        + (live.framesIn ? '（入帧 ' + live.framesIn + ' / 丢 ' + live.dropped + '）' : ''));
-      lines.push(diagPad('视频链路', 10) + '入帧 ' + (live.framesIn || 0)
-        + ' · 出片 ' + (live.videoOutputs || 0)
-        + ' · 丢帧 ' + (live.dropped || 0)
-        + ' · 编码队列 ' + (enc && enc.encodeQueueSize != null ? enc.encodeQueueSize : '?'));
-      lines.push(diagPad('上行', 10) + '已发 ' + Math.round((live.bytes || 0) / 1024) + ' KB'
+      lines.push(diagPad('编码', 8) + live.videoConfig.width + '×' + live.videoConfig.height
+        + ' ' + live.videoConfig.codec + ' · ' + (live.hw || '?')
+        + ' · 缩放画布 ' + (live.scaled ? '是' : '否'));
+      lines.push(diagPad('码率', 8) + '目标 ' + (live.bitrateUsed || 0)
+        + ' · 实测 ' + (live.measuredKbps == null ? '—' : live.measuredKbps) + ' kbps'
+        + ' · 模式 ' + (live.rateMode || 'variable'));
+      var enc0 = live.videoEncoder;
+      var queue = enc0 && enc0.encodeQueueSize != null ? enc0.encodeQueueSize : '?';
+      lines.push(diagPad('帧', 8) + '入 ' + (live.framesIn || 0) + ' → 出 ' + (live.videoOutputs || 0)
+        + '（' + (live.outputFps || 0) + '/s）'
+        + ' · 丢 ' + (live.framesIn ? Math.round((live.dropped || 0) * 100 / live.framesIn) : 0) + '%'
+        + ' · 编码队列 ' + queue
+        + (live.chunks ? ' · ' + (live.chunkBytes / live.chunks / 1024).toFixed(1) + ' KB/帧' : ''));
+      lines.push(diagPad('亮度', 8) + '源 ' + (live.srcLum == null ? '?' : live.srcLum)
+        + ' · 编码 ' + (live.outLum == null ? '?' : live.outLum) + '（0 = 全黑，画面/亮度都该 > 0）');
+      lines.push(diagPad('上行', 8) + '已发 ' + Math.round((live.bytes || 0) / 1024) + ' KB'
         + ' · 待发 ' + Math.round((live.pendingBytes || 0) / 1024) + ' KB'
-        + ' · WS 缓冲 ' + (live.ws ? Math.round(live.ws.bufferedAmount / 1024) : '?') + ' KB'
-        + ' · 状态 ' + (live.ws ? live.ws.readyState : '?'));
-      lines.push(diagPad('画面亮度', 10) + '源 ' + (live.srcLum == null ? '?' : live.srcLum)
-        + ' · 编码画布 ' + (live.outLum == null ? '?' : live.outLum) + '（0 = 全黑）');
-      lines.push(diagPad('帧大小', 10) + (live.chunks ? Math.round(live.chunkBytes / live.chunks) + ' B/帧平均'
-        + ' · 最大 ' + Math.round((live.maxChunk || 0) / 1024) + ' KB'
-        + ' · 关键帧 ' + (live.keyChunks || 0) + ' 个' : '—'));
-      lines.push(diagPad('编码器', 10) + (live.videoConfig ? live.videoConfig.codec : '?')
-        + ' · ' + (live.hw || '?')
-        + ' · 出片 ' + (live.outputFps || 0) + '/s'
-        + ' · 缩放画布 ' + (live.scaled ? '是' : '否')
-        + (live.encoderBacklog ? ' · 编码排队丢弃 ' + live.encoderBacklog : ''));
-      lines.push(diagPad('码率', 10) + '目标 ' + (live.bitrateUsed || 0) + ' kbps'
-        + (live.auto ? '（区间 ' + live.auto.minKbps + '–' + live.auto.maxKbps + '）' : '')
-        + ' · 模式 ' + (live.rateMode || 'variable')
-        + ' · 重新对齐 ' + (live.resyncs || 0) + ' 次'
-        + ' · 实测 ' + ((live.measuredKbps == null ? '—' : live.measuredKbps) + ' kbps'));
+        + ' · WS ' + (live.ws ? Math.round(live.ws.bufferedAmount / 1024) : '?') + ' KB'
+        + ' · 连接 ' + wsStateText(live.ws));
+      // 只有真的不一致时提示（否则这行是纯噪音：按源应推恒等于实编码）
+      if (size) {
+        var prof = autoProfile(size.width, size.height, limitsFor(selectedProviders()));
+        if (prof.width !== live.videoConfig.width || prof.height !== live.videoConfig.height) {
+          lines.push(diagPad('⚠ 按源', 8) + '应推 ' + prof.width + '×' + prof.height
+            + '（' + prof.bitrateKbps + ' kbps），与实编码不一致 —— 中途改了窗口/分辨率？'
+            + '停播重开会按新尺寸编码');
+        }
+      }
+    } else {
+      lines.push(diagPad('编码', 8) + '—（未开播）');
     }
-    if (size) {
-      var p = limitsFor(selectedProviders());
-      var prof = autoProfile(size.width, size.height, p);
-      lines.push(diagPad('按源应推', 10) + prof.height + 'p  ' + prof.width + '×' + prof.height
-        + '  ' + prof.bitrateKbps + ' kbps  （比例 ' + (size.width / size.height).toFixed(2) + ':1）');
-    }
+
+    /* ---- 服务端资源（泄漏判断） ---- */
     lines.push(buildServerMetricsText());
+
+    /* ---- 事件时间线（断线/重连取证） ---- */
     if (eventLog.length) {
-      var recent = eventLog.slice(-8).map(function (e) {
+      var recent = eventLog.slice(-6).map(function (e) {
         return formatClock(e.t) + ' ' + e.event + (e.detail ? ' ' + e.detail : '');
       });
-      lines.push(diagPad('最近事件', 10) + recent[recent.length - 1]);
-      for (var ei = recent.length - 2; ei >= 0; ei--) lines.push(diagPad('', 10) + recent[ei]);
+      lines.push(diagPad('事件', 8) + recent[recent.length - 1]);
+      for (var ei = recent.length - 2; ei >= 0; ei--) lines.push(diagPad('', 8) + recent[ei]);
     }
-    lines.push(diagPad('悬浮条', 10) + (document.getElementById('live-fab') && !document.getElementById('live-fab').hidden
-      ? document.getElementById('live-fab-text').textContent : '隐藏'));
-    lines.push(diagPad('UA', 10) + (navigator.userAgent || '').slice(0, 120));
+
+    /* ---- 环境（报 issue 时需要） ---- */
+    lines.push(diagPad('UA', 8) + (navigator.userAgent || '').slice(0, 110));
     return lines.join('\n');
   }
+
+  function wsStateText(ws) {
+    if (!ws) return '无';
+    return ['连接中', '已连接', '关闭中', '已关闭'][ws.readyState] || String(ws.readyState);
+  }
+
 
   // 服务端资源指标：只在诊断面板打开时拉，避免长跑时一直打接口。
   var serverMetrics = null;
@@ -876,39 +887,51 @@
   setInterval(fetchServerMetrics, 3000);
 
   /** 服务端资源那一段：会话结束后这些数应该归零，涨起来就是泄漏。 */
+  /**
+   * 服务端资源：回答「服务是不是在漏资源」。
+   * 会话结束后这些数都该归零；只有异常时才额外提示（正常时不要制造焦虑）。
+   */
   function buildServerMetricsText() {
     if (!serverMetrics) {
-      return diagPad('服务端资源', 12) + (metricsError ? '不可用（' + metricsError + '）' : '拉取中…');
+      return diagPad('服务端', 8) + (metricsError ? '指标不可用（' + metricsError + '）' : '指标拉取中…');
     }
     var m = serverMetrics;
     var s = m.sessions || {};
-    var up = Math.round((m.uptimeMs || 0) / 1000);
     var lines = [];
-    lines.push(diagPad('服务端资源', 12) + '已运行 ' + formatDuration((m.uptimeMs || 0)));
-    var threadDelta = metricsBaseline && typeof m.threads === 'number'
-      ? '（基线 ' + metricsBaseline.threads + '）' : '';
-    lines.push(diagPad('JVM', 12) + '堆 ' + (m.heapUsedMb == null ? '?' : m.heapUsedMb) + '/'
-      + (m.heapMaxMb == null ? '?' : m.heapMaxMb) + ' MB · 线程 ' + (m.threads == null ? '?' : m.threads)
-      + threadDelta
+    var threadDelta = metricsBaseline && typeof m.threads === 'number' && m.threads !== metricsBaseline.threads
+      ? '（基线 ' + metricsBaseline.threads + '，↑' + (m.threads - metricsBaseline.threads) + '）' : '';
+    lines.push(diagPad('服务端', 8) + '已运行 ' + formatDuration((m.uptimeMs || 0))
+      + ' · 指标 ' + (serverMetricsAt ? formatClock(serverMetricsAt) : '—'));
+    lines.push(diagPad('JVM', 8) + '堆 ' + (m.heapUsedMb == null ? '?' : m.heapUsedMb) + '/'
+      + (m.heapMaxMb == null ? '?' : m.heapMaxMb) + ' MB'
+      + ' · 线程 ' + (m.threads == null ? '?' : m.threads) + threadDelta
       + ' · 会话线程 ' + (m.sessionThreads == null ? '?' : m.sessionThreads)
       + ' · fd ' + (m.openFds == null ? '—' : m.openFds)
       + (m.cpuCores == null ? '' : ' · CPU ' + m.cpuCores + ' 核'));
-    lines.push(diagPad('会话表', 12) + '总数 ' + (s.total == null ? '?' : s.total)
+    lines.push(diagPad('会话表', 8) + '总数 ' + (s.total == null ? '?' : s.total)
       + ' · 活跃 ' + (s.active == null ? '?' : s.active)
-      + ' · 同IP条目 ' + (s.perIpEntries == null ? '?' : s.perIpEntries)
-      + ' · 待用nonce ' + (s.pendingNonces == null ? '?' : s.pendingNonces)
-      + '（没有直播时都应为 0）');
-    lines.push(diagPad('队列/重连', 12) + '待发 ' + Math.round((s.queuedBytes || 0) / 1024) + ' KB'
+      + ' · 同IP ' + (s.perIpEntries == null ? '?' : s.perIpEntries)
+      + ' · nonce ' + (s.pendingNonces == null ? '?' : s.pendingNonces)
+      + '（不播时应全 0）');
+    lines.push(diagPad('队列', 8) + '待发 ' + Math.round((s.queuedBytes || 0) / 1024) + ' KB'
       + ' · 重新对齐 ' + (s.resyncs || 0) + ' 次'
       + ' · 重连失败 ' + (s.reconnectFailures || 0) + ' 次');
     if (m.logMb != null) {
-      lines.push(diagPad('日志/磁盘', 12) + (m.logMb) + ' MB / ' + (m.logFiles || 0) + ' 个文件'
-        + (m.diskFreeMb == null ? '' : ' · 剩余 ' + Math.round(m.diskFreeMb / 1024) + ' GB')
-        + '（' + (m.logDir || '?') + '）');
+      lines.push(diagPad('日志', 8) + m.logMb + ' MB / ' + (m.logFiles || 0) + ' 个文件'
+        + (m.diskFreeMb == null ? '' : ' · 磁盘剩 ' + Math.round(m.diskFreeMb / 1024) + ' GB')
+        + ' · ' + (m.logDir || '?'));
     }
-    lines.push(diagPad('指标更新', 12) + (serverMetricsAt ? formatClock(serverMetricsAt) : '—'));
+    // 只在可疑时给一句判断，省得用户自己对照表格
+    var warn = [];
+    if (s.perIpEntries > 0 && (s.total || 0) === 0) warn.push('同IP 计数没归零（新直播会 429）');
+    if ((m.sessionThreads || 0) > (s.active || 0) * 2) warn.push('会话线程多于活跃会话（泄漏）');
+    if (metricsBaseline && typeof m.threads === 'number' && m.threads - metricsBaseline.threads >= 20) {
+      warn.push('线程数持续上涨（泄漏）');
+    }
+    if (warn.length) lines.push(diagPad('⚠ 可疑', 8) + warn.join('；'));
     return lines.join('\n');
   }
+
 
   function refreshDiag() {
     if (!diagBody || !diagPanel || diagPanel.hidden) return;
