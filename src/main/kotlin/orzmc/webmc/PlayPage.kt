@@ -133,6 +133,21 @@ internal object PlayPage {
               // 游戏 canvas 跟着变大 → 推流才能升到 1080p，画面比例也才是 16:9。
               // 抽成 window.__webmcPlay.setFull()：直播间（live 模块）要用同一条路径，
               // 不再自己改宿主的 class / 按钮文案。
+              // 游戏里 Esc 是"退出聊天/关闭菜单"，但浏览器把 Esc 保留成"退出全屏"，
+              // 导致玩家一按 Esc 就掉出全屏。Keyboard Lock 能在全屏时把 Esc 交给页面，
+              // 这样 Esc 只作用于游戏；要退出全屏请点「小窗」或按 F11。
+              function lockEscForGame(){
+                try{
+                  if(navigator.keyboard&&navigator.keyboard.lock){
+                    navigator.keyboard.lock(['Escape']).catch(function(e){
+                      console.warn('[webmc-play] keyboard.lock(Escape) failed:',e&&e.message);
+                    });
+                  }
+                }catch(e){console.warn('[webmc-play] keyboard.lock threw:',e&&e.message);}
+              }
+              function unlockEsc(){
+                try{ if(navigator.keyboard&&navigator.keyboard.unlock){ navigator.keyboard.unlock(); } }catch(e){}
+              }
               function setFull(full){
                 full=!!full;
                 shell.classList.toggle('full',full);
@@ -142,17 +157,26 @@ internal object PlayPage {
                 // 只让 shell 进全屏会把它们藏掉。整页全屏 = 相当于按 F11，视口高度才到 1080。
                 try{
                   if(full&&document.documentElement.requestFullscreen){
-                    document.documentElement.requestFullscreen().catch(function(e){
+                    document.documentElement.requestFullscreen().then(function(){
+                      lockEscForGame();
+                    }).catch(function(e){
                       console.warn('[webmc-play] requestFullscreen failed:',e&&e.message);
                     });
                   }else if(!full&&document.fullscreenElement){
+                    unlockEsc();
                     document.exitFullscreen().catch(function(e){
                       console.warn('[webmc-play] exitFullscreen failed:',e&&e.message);
                     });
+                  }else if(!full){
+                    unlockEsc();
                   }
                 }catch(e){console.warn('[webmc-play] fullscreen threw:',e&&e.message);}
                 focusGame();
               }
+              // 用户按 F11 等方式自行退出全屏时也要解锁 Esc
+              document.addEventListener('fullscreenchange',function(){
+                if(!document.fullscreenElement){ unlockEsc(); }
+              });
               window.__webmcPlay={
                 setFull:setFull,
                 isFull:function(){return shell.classList.contains('full');}

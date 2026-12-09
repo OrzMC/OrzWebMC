@@ -655,6 +655,13 @@
    * 整页全屏（等价 F11）。必须在用户点击的手势里同步调用，否则浏览器会拒绝。
    * 顺手把播放壳切到 .full，否则全屏了壳还是 1180×820、游戏画面不会变大。
    */
+  /** 当前是否「整页全屏」（宿主加了 .full 或浏览器真的在全屏）。 */
+  function pageIsFull() {
+    if (document.fullscreenElement) return true;
+    var host = window.__webmcPlay;
+    return !!(host && host.isFull && host.isFull());
+  }
+
   function requestPageFullscreen(silent) {
     if (document.fullscreenElement) return;
     var host = window.__webmcPlay;
@@ -1219,8 +1226,10 @@
       live.state = 'live';
       fabText.textContent = (live.encodeTag ? live.encodeTag + ' · ' : '') + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps';
       if (fabAction) {
-        fabAction.hidden = !!document.fullscreenElement;
-        fabAction.textContent = '全屏';
+        // Esc 被 Keyboard Lock 交给游戏后，全屏里没有别的出口，
+        // 所以这个按钮常显：没全屏显示「全屏」，已全屏显示「小窗」。
+        fabAction.hidden = false;
+        fabAction.textContent = pageIsFull() ? '小窗' : '全屏';
       }
       updateFabTitle(live.encodeTag, stats.kbps);
       setMessage('推流中：' + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps');
@@ -1328,7 +1337,13 @@
   if (fabAction) {
     fabAction.addEventListener('click', function () {
       if (!live) { ensureDialogOpen(); return; }
-      requestPageFullscreen();
+      var host = window.__webmcPlay;
+      if (pageIsFull()) {
+        if (host && host.setFull) host.setFull(false);
+        else if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () { });
+      } else {
+        requestPageFullscreen();
+      }
       focusGame();
     });
   }
