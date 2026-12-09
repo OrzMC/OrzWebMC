@@ -353,6 +353,17 @@
     return !!previewPanel && document.fullscreenElement === previewPanel;
   }
 
+  /** 悬浮条提示：视口不够高（浏览器标签栏/共享提示条在吃空间）时告诉用户怎么升档。 */
+  function updateFabTitle(tag, kbps) {
+    if (!fab) return;
+    var shortViewport = window.innerHeight < 864 && !document.fullscreenElement;
+    fab.title = shortViewport
+      ? '当前视口 ' + window.innerWidth + '×' + window.innerHeight
+        + '，只能推 ' + (tag || '720p') + '。浏览器标签栏/共享提示条/任务栏占了高度，'
+        + '点右侧「全屏」或按 F11 后可升到 1080p'
+      : (tag ? '当前按 ' + tag + ' / ' + kbps + ' kbps 推流；游戏画面变大可自动升档' : '');
+  }
+
   /** 状态栏尾部：当前是 1:1 还是被缩小到百分之多少。 */
   function displayTag() {
     if (!previewCanvas || !previewCanvas.width) return '';
@@ -1194,7 +1205,7 @@
    * 整页全屏（等价 F11）。必须在用户点击的手势里同步调用，否则浏览器会拒绝。
    * 顺手把播放壳切到 .full，否则全屏了壳还是 1180×820、游戏画面不会变大。
    */
-  function requestPageFullscreen() {
+  function requestPageFullscreen(silent) {
     if (document.fullscreenElement) return;
     var shellEl = document.querySelector(cfg.shellSelector || '#shell');
     var sizeBtn = document.getElementById('size');
@@ -1208,17 +1219,14 @@
     try {
       var p = document.documentElement.requestFullscreen ? document.documentElement.requestFullscreen() : null;
       if (p && p.catch) {
-        p.catch(function (e) { console.warn('[webmc-live] fullscreen denied:', e && e.message); });
+        p.catch(function (e) { if (!silent) console.warn('[webmc-live] fullscreen denied:', e && e.message); });
       }
     } catch (e) {
-      console.warn('[webmc-live] fullscreen threw:', e && e.message);
+      if (!silent) console.warn('[webmc-live] fullscreen threw:', e && e.message);
     }
   }
 
   async function start() {
-    // 现在还在「开始直播」的点击手势里：顺手进整页全屏，
-    // 让浏览器标签栏/任务栏让出空间，游戏 canvas 才会到 1080（否则只有 ~825 高 → 720p）
-    requestPageFullscreen();
     var mainProvider = provider();
     var providers = selectedProviders();
     var p = limitsFor(providers);
@@ -1250,6 +1258,10 @@
     var pageMode = !canvasMode && mode === 'page';
     // canvas 直采不包含音频；hybrid/page 用标签页音轨做声音。
     var wantAudio = canvasMode ? false : (hybrid || pageMode ? true : inputAudio.checked);
+    // canvas 直采没有系统选择框，可以立刻进全屏（让浏览器标签栏/任务栏让出空间）。
+    // 带 getDisplayMedia 的模式不行：「允许共享此标签页」弹框会让浏览器退出全屏，
+    // 结果就是刚开始 1080p、一确认就掉 720p。那种模式交给悬浮条的「全屏」按钮。
+    if (canvasMode) requestPageFullscreen();
     var stream = null; // 失败时要主动关掉，否则浏览器顶部会一直挂着「共享中」
 
     try {
@@ -1323,6 +1335,7 @@
         });
       }
 
+      if (!canvasMode) requestPageFullscreen(true);   // 选择框关掉后能进就进，进不去靠悬浮条按钮
       await beginPush(created, stream, wantAudio);
     } catch (e) {
       if (stream) {
@@ -1432,7 +1445,7 @@
     fab.hidden = false;
     fabText.textContent = '正在连接…';
     button.classList.add('live-on');
-    if (fab) fab.title = '当前按 ' + encH + 'p / ' + bitrateUsed + ' kbps 推流；游戏全屏可自动升档';
+    updateFabTitle(encH + 'p', bitrateUsed);
     startButton.disabled = false;
     closeDialog();
 
@@ -1769,13 +1782,8 @@
     if (stats.state === 'live') {
       live.state = 'live';
       fabText.textContent = (live.encodeTag ? live.encodeTag + ' · ' : '') + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps';
-      if (fab) {
-        // 视口不够高（浏览器标签栏/任务栏在吃空间）时，推流档位必然 ≤720p，给个可操作的提示
-        fab.title = (window.innerHeight < 864 && !document.fullscreenElement)
-          ? '当前视口 ' + window.innerWidth + '×' + window.innerHeight + '，只能推 '
-            + (live.encodeTag || '720p') + '。按 F11 或点工具栏「全屏」让浏览器让出边框后可升到 1080p'
-          : '';
-      }
+      if (fabFull) fabFull.hidden = !!document.fullscreenElement;
+      updateFabTitle(live.encodeTag, stats.kbps);
       setMessage('推流中：' + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps');
     } else if (stats.state === 'failed') {
       fail(stats.error || '推流失败');
@@ -1871,6 +1879,10 @@
     start();
   });
   document.getElementById('live-fab-stop').addEventListener('click', function () { stop('已停止直播'); });
+  // 屏幕共享的「允许共享此标签页」弹框会让浏览器退出全屏，而之后浏览器又在页面顶部
+  // 强制加一条「正在共享此标签页」的条子；这时只能靠用户再点一次（点击手势才允许全屏）。
+  var fabFull = document.getElementById('live-fab-full');
+  if (fabFull) fabFull.addEventListener('click', function () { requestPageFullscreen(); });
   dialog.addEventListener('cancel', function (event) { event.preventDefault(); closeDialog(); });
   window.addEventListener('beforeunload', function (event) {
     if (!live) return;
