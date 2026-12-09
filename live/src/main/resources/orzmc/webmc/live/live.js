@@ -313,15 +313,31 @@
     }, 2500);
   }
 
+  var TOP_HOTZONE = 64;     // 顶部热区高度：进入这一带才唤出工具栏
+  var TOP_COLD = 160;       // 离开这一带就立刻收起（不用等 2.5 秒）
+
   /**
-   * 鼠标移动唤醒工具栏的监听必须同时挂在「顶层页面」和「游戏 iframe」上：
-   * 全屏时鼠标几乎都在 iframe 里，iframe 内的 pointermove 不会冒泡到父文档。
+   * 只有鼠标贴近屏幕顶部才唤出工具栏，其它位置移动一律不管 ——
+   * 否则玩起来鼠标一动（转视角）工具栏就一直闪出来，全屏隐藏就白做了。
+   * 监听要同时挂在顶层页面和游戏 iframe 上：全屏时鼠标几乎都在 iframe 里，
+   * iframe 内的 pointermove 不会冒泡到父文档。
    */
+  function maybeRevealBar(e) {
+    if (!shellIsFull()) return;
+    var y = typeof e.clientY === 'number' ? e.clientY : 9999;
+    if (y <= TOP_HOTZONE) {
+      showPlayBar();
+    } else if (y > TOP_COLD) {
+      clearTimeout(barHideTimer);
+      if (playBarEl) playBarEl.classList.remove('live-show');
+    }
+  }
+
   function bindPlayBarPointer(doc) {
     if (!doc || doc.__webmcBarPointer) return;
     doc.__webmcBarPointer = 1;
-    doc.addEventListener('pointermove', function () { showPlayBar(); }, { passive: true });
-    doc.addEventListener('mousemove', function () { showPlayBar(); }, { passive: true });
+    doc.addEventListener('pointermove', maybeRevealBar, { passive: true });
+    doc.addEventListener('mousemove', maybeRevealBar, { passive: true });
   }
 
   function attachPlayBarAutoHide() {
