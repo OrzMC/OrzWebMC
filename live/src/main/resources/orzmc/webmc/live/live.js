@@ -204,11 +204,18 @@
     var srcH = size ? size.height : 720;
     var profile = autoProfile(size ? size.width : 1280, srcH, p);
     var src = size ? size.width + '×' + size.height : '等待客户端渲染';
+    var aspect = size && size.height ? size.width / size.height : 0;
+    var offRatio = aspect > 0 && Math.abs(aspect - 16 / 9) / (16 / 9) > 0.08;
     autoSummary.textContent = profile.height + 'p · ' + profile.fps + 'fps · '
-      + (profile.bitrateKbps / 1000).toFixed(1) + ' Mbps · 画面 ' + src;
+      + (profile.bitrateKbps / 1000).toFixed(1) + ' Mbps · 画面 ' + src
+      + (offRatio ? '（比例 ' + aspect.toFixed(2) + ':1）' : '');
     var tip = '按当前画面尺寸与平台建议自动选择';
     if (size && profile.height < cap) {
       tip += '；按源推 ' + profile.height + 'p 最清晰。点工具栏「全屏」让画面变大，会自动升到 ' + cap + 'p';
+    }
+    if (offRatio) {
+      tip += '；画面不是 16:9（' + aspect.toFixed(2) + ':1），平台播放器上下会有黑边 —— '
+        + '点工具栏「全屏」（真全屏，会隐藏浏览器标签栏/任务栏）或按 F11 即可变成 16:9';
     }
     autoSummary.title = tip;
   }
@@ -601,6 +608,32 @@
     markFrozen();
   }
 
+  /**
+   * 预览全屏会让浏览器把「文档视口」换成整屏尺寸，而 `#shell.full` 用的是 100vw/100vh，
+   * 于是游戏 iframe（和它的 canvas）会被顶大 → 推流分辨率跟着抖。
+   * 进预览全屏前把播放壳钉成当前像素尺寸，退出时还原，游戏画面完全不受影响。
+   */
+  var previewFrozenShell = null;
+
+  function freezeShellForPreview() {
+    if (previewFrozenShell) return;
+    var el = document.querySelector(cfg.shellSelector || '#shell');
+    if (!el) return;
+    var r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    previewFrozenShell = { el: el, width: el.style.width, height: el.style.height };
+    el.style.width = Math.round(r.width) + 'px';
+    el.style.height = Math.round(r.height) + 'px';
+  }
+
+  function restoreShellAfterPreview() {
+    var f = previewFrozenShell;
+    if (!f) return;
+    f.el.style.width = f.width;
+    f.el.style.height = f.height;
+    previewFrozenShell = null;
+  }
+
   /** 全屏/放大时清掉内联几何，否则会压住 :fullscreen / .max 的尺寸规则。 */
   function clearPreviewInlineGeo() {
     if (!previewPanel) return;
@@ -615,12 +648,21 @@
     if (previewMaxed()) {
       previewPanel.classList.remove('max');
       if (previewFullscreen() && document.exitFullscreen) document.exitFullscreen().catch(function () { });
+      restoreShellAfterPreview();
       applyPreviewGeo(preview.geo || defaultPreviewGeo());
       return;
     }
     // 进入全屏前先把当前浮窗几何记下来，退出时还原
     if (!preview.geo) preview.geo = defaultPreviewGeo();
+    freezeShellForPreview();
     clearPreviewInlineGeo();
+    // 页面本身已经整屏（点了工具栏「全屏」/F11）时，预览只要铺满窗口就够了；
+    // 再抢 fullscreen 反而会把整页全屏挤掉，退出后又掉回窗口模式。
+    if (document.fullscreenElement && document.fullscreenElement !== previewPanel) {
+      previewPanel.classList.add('max');
+      layoutPreview();
+      return;
+    }
     if (previewPanel.requestFullscreen) {
       var done = previewPanel.requestFullscreen();
       if (done && done.catch) {
@@ -668,6 +710,7 @@
       previewPanel.classList.remove('max');
     }
     if (previewFull) previewFull.textContent = '⤢';
+    restoreShellAfterPreview();
     if (previewPanel) previewPanel.classList.remove('raw');
     stopEncodedPreview();
     stopRawPreview();
@@ -909,8 +952,10 @@
   });
   document.addEventListener('fullscreenchange', function () {
     if (previewFull) previewFull.textContent = previewMaxed() ? '⤡' : '⤢';
-    if (!previewMaxed()) applyPreviewGeo(preview.geo || defaultPreviewGeo());
-    else { clearPreviewInlineGeo(); layoutPreview(); }
+    if (!previewMaxed()) {
+      restoreShellAfterPreview();
+      applyPreviewGeo(preview.geo || defaultPreviewGeo());
+    } else { clearPreviewInlineGeo(); layoutPreview(); }
   });
   window.addEventListener('resize', function () {
     if (previewMaxed()) layoutPreview();
@@ -1468,6 +1513,9 @@
      */
     function maybeReconfigure(srcW, srcH) {
       if (reconfiguring || !state.videoEncoder || !srcW || !srcH) return;
+      // 预览全屏/放大期间视口可能变化（浏览器 UI 消失、shell 尺寸变化），这不是用户在调画面，
+      // 编码档位不要跟着跳。
+      if (previewMaxed()) return;
       var now = Date.now();
       if (now - state.lastReconfigureAt < 8000) return;
       var limits = provider();
