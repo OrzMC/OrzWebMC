@@ -1,17 +1,17 @@
 <dialog id="live-dialog" class="live-dialog" aria-labelledby="live-title">
   <form id="live-form" autocomplete="off">
     <header class="live-head">
-      <h2 id="live-title">开始直播</h2>
+      <h2 id="live-title" data-i18n="dialog.start">开始直播</h2>
       <button type="button" id="live-close" class="live-close" aria-label="关闭">×</button>
     </header>
     <div class="live-body">
       <div class="live-grid-2">
         <label class="live-field">
-          <span>平台</span>
+          <span data-i18n="label.provider">平台</span>
           <select id="live-provider"></select>
         </label>
         <label class="live-field">
-          <span>再推一个平台</span>
+          <span data-i18n="label.provider2">再推一个平台</span>
           <select id="live-provider2"></select>
         </label>
       </div>
@@ -30,32 +30,32 @@
       <p id="live-mode-hint" class="live-summary live-summary-warn" hidden></p>
 
       <div class="live-checks">
-        <label><input type="checkbox" id="live-audio" checked> 带上游戏声音</label>
+        <label><input type="checkbox" id="live-audio" checked> <span data-i18n="label.audio">带上游戏声音</span></label>
       </div>
       <p id="live-message" class="live-message" role="status" aria-live="polite"></p>
     </div>
     <footer class="live-foot">
-      <button type="button" id="live-diag-open" class="bar-button live-grow-left">诊断</button>
-      <button type="button" id="live-cancel" class="bar-button">取消</button>
-      <button type="submit" id="live-start" class="bar-button primary">开始直播</button>
+      <button type="button" id="live-diag-open" class="bar-button live-grow-left" data-i18n="btn.diag">诊断</button>
+      <button type="button" id="live-cancel" class="bar-button" data-i18n="btn.cancel">取消</button>
+      <button type="submit" id="live-start" class="bar-button primary" data-i18n="dialog.start">开始直播</button>
     </footer>
   </form>
 </dialog>
 <div id="live-diag" class="live-diag" hidden>
   <header class="live-diag-head">
-    <span>直播诊断</span>
-    <button type="button" id="live-diag-copy" title="复制到剪贴板">复制</button>
+    <span data-i18n="diag.title">直播诊断</span>
+    <button type="button" id="live-diag-copy" title="复制到剪贴板" data-i18n="btn.copy">复制</button>
     <button type="button" id="live-diag-close" title="关闭">×</button>
   </header>
   <pre id="live-diag-body">—</pre>
   <div class="live-diag-thumb-wrap">
     <canvas id="live-diag-thumb" width="320" height="180"></canvas>
-    <span>↑ 编码器实际收到的画面（1 秒刷新）</span>
+    <span data-i18n="diag.thumb">↑ 编码器实际收到的画面（1 秒刷新）</span>
   </div>
 </div>
 <div id="live-fab" class="live-fab" hidden>
   <span class="live-dot" aria-hidden="true"></span>
-  <span id="live-fab-text">直播中</span>
-  <button type="button" id="live-fab-diag" title="打开诊断信息">诊断</button>
-  <button type="button" id="live-fab-stop">停止</button>
+  <span id="live-fab-text" data-i18n="fab.live">直播中</span>
+  <button type="button" id="live-fab-diag" title="打开诊断信息" data-i18n="btn.diag">诊断</button>
+  <button type="button" id="live-fab-stop" data-i18n="btn.stop">停止</button>
 </div>

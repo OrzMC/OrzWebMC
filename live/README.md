@@ -56,6 +56,18 @@ val sessions2 = SessionManager(cfg, ProviderCatalog.default(cfg)) { target -> My
 
 ## 与宿主的约定
 
+完整接入说明（三种方式 + 配置项 + 需要提供的 DOM）见 **[HOST-INTEGRATION.md](HOST-INTEGRATION.md)**。要点：
+
+- 服务端：`live.install(app)` 之后额外提供 `GET /live/assets/{live.js,live.css,live-dialog.html,live-button.html,config.js,config.json}`，
+  宿主可以不内联、直接 `<link>`/`<script>` 引用（`renderAssetLinks()` 会给出这三个标签）。
+- 前端配置 `window.__webmcLive`：`iframeSelector / shellSelector / barSelector / apiBase / assetBase / token / i18n / fullscreen`。
+- 全屏：优先用宿主提供的 `fullscreen.set/is`，其次 `window.__webmcPlay`，最后退化到 Fullscreen API + 壳上的 `.full`。
+- 样式不再依赖宿主类名：本模块给自己的按钮/工具栏加 `.live-launch` / `.live-bar`，并给 `<body>` 加
+  `live-full` / `live-streaming` 两个状态类。
+- 文案默认中文，可用 `cfg.i18n` 覆盖任意键。
+
+## 与宿主的约定（旧版备注）
+
 - 配置里 `iframeSelector` 指定「游戏 iframe」，默认 `#game`：画面固定取同源 iframe 里的 canvas。
   （`shellSelector` 现在只用于播放壳整页全屏，不再参与采集。）
 - 前端资源是内联注入的 `<style>/<script>`，宿主只需要在播放壳里放好按钮/弹窗的插入位置。

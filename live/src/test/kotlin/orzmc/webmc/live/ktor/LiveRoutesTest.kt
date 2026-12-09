@@ -64,6 +64,38 @@ class LiveRoutesTest {
     }
 
     @Test
+    fun staticAssetsAreServedWithoutToken() = testApplication {
+        val relay = relay("secret", RecordingSink())
+        application { relay.install(this) }
+
+        // 前端资源本身不需要令牌（就是公开的 JS/CSS）
+        val js = client.get("/live/assets/live.js")
+        assertEquals(HttpStatusCode.OK, js.status)
+        assertContains(js.bodyAsText(), "window.__webmcLive")
+
+        val css = client.get("/live/assets/live.css")
+        assertEquals(HttpStatusCode.OK, css.status)
+        assertContains(css.bodyAsText(), ".live-dialog")
+
+        val config = client.get("/live/assets/config.json")
+        assertEquals(HttpStatusCode.OK, config.status)
+        assertContains(config.bodyAsText(), "providers")
+
+        // config.js 是给不内联的宿主直接 <script src> 用的
+        val configJs = client.get("/live/assets/config.js")
+        assertEquals(HttpStatusCode.OK, configJs.status)
+        assertContains(configJs.bodyAsText(), "window.__webmcLive=")
+
+        assertEquals(HttpStatusCode.NotFound, client.get("/live/assets/nope.js").status)
+        // 禁用时资源也不暴露
+        val off = relay(null, RecordingSink())
+        val offApp = testApplication {
+            application { off.install(this) }
+            assertEquals(HttpStatusCode.NotFound, client.get("/live/assets/live.js").status)
+        }
+    }
+
+    @Test
     fun disabledRelayIsInvisible() = testApplication {
         val relay = relay(null, RecordingSink())
         application { relay.install(this) }

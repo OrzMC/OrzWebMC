@@ -38,8 +38,10 @@ data class LiveRelayConfig(
     val connectTimeout: Duration = 8.seconds,
     /** 宿主页面里游戏 iframe 的选择器（canvas 直采模式用）。 */
     val iframeSelector: String = "#game",
-    /** 宿主播放壳容器的选择器（推流时隐藏工具栏用）。 */
+    /** 宿主播放壳容器的选择器（判断是否全屏、切 .full 用）。 */
     val shellSelector: String = "#shell",
+    /** 宿主工具栏（刷新/全屏/直播按钮那一行）的选择器；找不到就不做自动隐藏。 */
+    val barSelector: String = ".play-bar",
 ) {
     val enabled: Boolean get() = !token.isNullOrBlank()
 

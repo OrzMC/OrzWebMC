@@ -90,12 +90,31 @@ class LiveRelay(
     fun renderStyles(): String =
         if (!enabled) "" else "<style>" + read("live.css") + "</style>"
 
-    /** 前端脚本：先注入配置（平台清单/上限），再放采集与 FLV 封装实现。 */
-    fun renderScript(): String {
-        if (!enabled) return ""
+    /** 静态资源基路径（`GET /live/assets/{name}`）。 */
+    val assetBase: String get() = "/live/assets"
+
+    /** 静态资源内容与 Content-Type；不在白名单里返回 null。 */
+    fun asset(name: String): Pair<String, String>? = when (name) {
+        "live.js" -> read("live.js") to "application/javascript; charset=utf-8"
+        "live.css" -> read("live.css") to "text/css; charset=utf-8"
+        "live-dialog.html" -> read("live-dialog.html") to "text/html; charset=utf-8"
+        "live-button.html" -> read("live-button.html") to "text/html; charset=utf-8"
+        "config.json" -> clientConfigJson() to "application/json; charset=utf-8"
+        // 不内联的宿主：<script src="/live/assets/config.js"></script> 即可拿到配置
+        "config.js" -> ("window.__webmcLive=" + clientConfigJson() + ";") to "application/javascript; charset=utf-8"
+        else -> null
+    }
+
+    /**
+     * 客户端配置（平台清单 / 上限 / 选择器）。
+     * 内联注入与 `GET /live/assets/config.json` 共用一份，方便别的项目不内联也能用。
+     */
+    fun clientConfigJson(): String {
+        if (!enabled) return "{}"
         val clientConfig = LiveClientConfig(
             iframeSelector = config.iframeSelector,
             shellSelector = config.shellSelector,
+            barSelector = config.barSelector,
             defaultProvider = config.defaultProvider,
             providers = catalog.all().map {
                 LiveProviderDto(
@@ -111,15 +130,30 @@ class LiveRelay(
                 )
             },
             maxSessions = config.maxSessions,
+            requireToken = true,
         )
+        return json.encodeToString(LiveClientConfig.serializer(), clientConfig)
+    }
+
+    /** 前端脚本：先注入配置（平台清单/上限），再放采集与 FLV 封装实现。 */
+    fun renderScript(): String {
+        if (!enabled) return ""
         return buildString {
             append("<script>window.__webmcLive=")
-            append(json.encodeToString(LiveClientConfig.serializer(), clientConfig))
+            append(clientConfigJson())
             append(";</script>\n<script>")
             append(read("live.js"))
             append("</script>")
         }
     }
+
+    /** 不内联时宿主可以直接引这几个标签（配合自己放按钮/弹窗的挂载点）。 */
+    fun renderAssetLinks(): String =
+        if (!enabled) "" else buildString {
+            append("<link rel=\"stylesheet\" href=\"").append(assetBase).append("/live.css\">\n")
+            append("<script src=\"").append(assetBase).append("/config.js\"></script>\n")
+            append("<script src=\"").append(assetBase).append("/live.js\" defer></script>")
+        }
 
     override fun close() = sessions.close()
 
@@ -143,6 +177,14 @@ internal data class LiveClientConfig(
     val defaultProvider: String = "youtube",
     val iframeSelector: String = "#game",
     val shellSelector: String = "#shell",
+    /** 宿主工具栏选择器（自动隐藏用）。 */
+    val barSelector: String = ".play-bar",
+    /** 直播 API 前缀（反代到子路径时可改）。 */
+    val apiBase: String = "/live",
+    /** 静态资源前缀。 */
+    val assetBase: String = "/live/assets",
+    /** 前端是否需要带 X-Live-Token。 */
+    val requireToken: Boolean = true,
 )
 
 @Serializable

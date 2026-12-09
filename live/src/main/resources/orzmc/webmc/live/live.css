@@ -74,12 +74,13 @@
 .live-foot .live-grow-left{margin-right:auto}
 
 /* ---- 全屏时顶部工具栏会盖住游戏：几秒不动鼠标就淡出，动一下再出来（与是否推流无关）。
-       小窗状态下工具栏在画面上方、不遮挡游戏，保持常显。 ---- */
-.play-shell.full .play-bar{opacity:0;pointer-events:none;transition:opacity .35s ease}
-.play-shell.full .play-bar.live-show{opacity:1;pointer-events:auto}
+       小窗状态下工具栏在画面上方、不遮挡游戏，保持常显。
+       选择器只依赖「本模块自己加的类」和 body 上的状态类，不再假设宿主叫什么。 ---- */
+body.live-full .live-bar{opacity:0;pointer-events:none;transition:opacity .35s ease}
+body.live-full .live-bar.live-show{opacity:1;pointer-events:auto}
 
 /* ---- 推流中：顶部工具栏的「直播」按钮收起来（开播/停播都走右上角悬浮条） ---- */
-.play-shell.live-streaming .play-bar .bar-button.live{display:none}
+body.live-streaming .live-launch{display:none}
 
 .live-diag-thumb-wrap{padding:0 11px 11px;display:flex;flex-direction:column;gap:4px}
 .live-diag-thumb-wrap canvas{width:100%;height:auto;border:1px solid #2f3342;border-radius:6px;background:#000;display:block}

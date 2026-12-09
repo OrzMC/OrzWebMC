@@ -50,6 +50,19 @@ internal fun Route.liveRoutes(relay: LiveRelay) {
     val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
     route("/live") {
+        // 静态资源：宿主可以直接 <link>/<script> 引用，不必内联。
+        // config.json 是客户端配置（平台清单/选择器），与内联注入的内容一致。
+        get("/assets/{name}") {
+            val name = call.parameters["name"].orEmpty()
+            val asset = relay.asset(name)
+            if (asset == null) {
+                call.respondText("not found", ContentType.Text.Plain, HttpStatusCode.NotFound)
+                return@get
+            }
+            call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=300")
+            call.respondText(asset.first, ContentType.parse(asset.second))
+        }
+
         get("/api/providers") {
             if (!call.requireLiveToken(relay)) return@get
             call.respondJson(

@@ -13,12 +13,61 @@
 
   var cfg = window.__webmcLive;
   var button = document.getElementById('live');
+  // 自己的按钮打上标记，样式不再依赖宿主 .bar-button / .live 类名
+  if (button) button.classList.add('live-launch');
   var dialog = document.getElementById('live-dialog');
   var form = document.getElementById('live-form');
   var fab = document.getElementById('live-fab');
   if (!cfg || !cfg.providers || !cfg.providers.length || !button || !dialog || !form) return;
 
-  var token = new URLSearchParams(location.search).get('token') || '';
+  /**
+   * 文案：默认中文；宿主可传 cfg.i18n = { 'key': '文字' } 覆盖（缺的键回落到默认）。
+   * HTML 里用 data-i18n / data-i18n-ph 标注；JS 里的固定文案用 t('key')。
+   */
+  var I18N_DEFAULTS = {
+    'dialog.start': '开始直播',
+    'label.provider': '平台',
+    'label.provider2': '再推一个平台',
+    'label.audio': '带上游戏声音',
+    'btn.diag': '诊断',
+    'btn.cancel': '取消',
+    'btn.copy': '复制',
+    'btn.stop': '停止',
+    'btn.fullscreen': '全屏',
+    'btn.windowed': '小窗',
+    'fab.live': '直播中',
+    'diag.title': '直播诊断',
+    'diag.thumb': '↑ 编码器实际收到的画面（1 秒刷新）',
+    'msg.creating': '正在创建推流会话…',
+    'msg.capturing': '正在采集游戏画面…',
+    'msg.pickTab': '请选择要共享音频的标签页（选当前标签页并勾选「分享标签页音频」）…',
+    'msg.connecting': '已连接服务端，正在等待平台确认（最多 20 秒）…',
+    'msg.live': '推流中：',
+    'msg.stopped': '已停止直播',
+    'msg.noAudio': '浏览器没有给到标签页音频，本次直播只推画面（无声音）。',
+    'msg.fullscreenDenied': '浏览器拒绝了全屏请求，请按 F11 或点工具栏「全屏」',
+  };
+  var I18N = Object.assign({}, I18N_DEFAULTS, cfg.i18n || {});
+  function t(key, fallback) {
+    var v = I18N[key];
+    if (v != null) return v;
+    return fallback == null ? key : fallback;
+  }
+  function applyI18n() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n]'), function (el) {
+      var v = I18N[el.getAttribute('data-i18n')];
+      if (v != null) el.textContent = v;
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-ph]'), function (el) {
+      var v = I18N[el.getAttribute('data-i18n-ph')];
+      if (v != null) el.placeholder = v;
+    });
+  }
+
+  // 令牌：配置优先，其次 URL 的 ?token=（webmc 的访问令牌就是这么传的）
+  var token = cfg.token || new URLSearchParams(location.search).get('token') || '';
+  // API 前缀：反代到子路径时可改
+  var API_BASE = cfg.apiBase || '/live';
   var selectProvider = document.getElementById('live-provider');
   var selectProvider2 = document.getElementById('live-provider2');
   var inputKey2 = document.getElementById('live-key2');
@@ -293,8 +342,34 @@
 
   var playBarEl = null;
 
-  function shellIsFull() {
+  /**
+   * 是否处于全屏（按可靠性从高到低）：
+   * 1) 宿主提供 cfg.fullscreen.is()（支持 CSS 全屏）；
+   * 2) 兼容旧宿主 window.__webmcPlay.isFull()；
+   * 3) 浏览器真正的 fullscreenElement；
+   * 4) 播放壳是否带 .full 类。
+   */
+  function isFullScreen() {
+    try {
+      if (cfg.fullscreen && typeof cfg.fullscreen.is === 'function') return !!cfg.fullscreen.is();
+      if (window.__webmcPlay && typeof window.__webmcPlay.isFull === 'function') {
+        return !!window.__webmcPlay.isFull();
+      }
+    } catch (e) { }
+    if (document.fullscreenElement) return true;
     return !!(shell && shell.classList.contains('full'));
+  }
+
+  /** 把「全屏 / 推流中」同步到 body 的类上：样式只依赖这两个类，不依赖宿主类名。 */
+  function syncBodyState() {
+    var b = document.body;
+    if (!b) return;
+    b.classList.toggle('live-full', isFullScreen());
+    b.classList.toggle('live-streaming', !!live);
+  }
+
+  function shellIsFull() {
+    return isFullScreen();
   }
 
   /** 全屏时顶部工具栏盖住画面：2.5 秒不动鼠标就淡出；小窗时常显。与是否推流无关。 */
@@ -342,8 +417,9 @@
 
   function attachPlayBarAutoHide() {
     if (!playBarEl) {
-      playBarEl = document.querySelector('.play-bar');
+      playBarEl = document.querySelector(cfg.barSelector || '.play-bar');
       if (!playBarEl) return;
+      playBarEl.classList.add('live-bar');
       // 进退全屏时 shell 的 class 会变：跟着开始/停止隐藏计时
       if (shell && typeof MutationObserver === 'function') {
         new MutationObserver(function () { showPlayBar(); })
@@ -362,7 +438,12 @@
     try { frame.contentWindow.focus(); } catch (e) { try { frame.focus(); } catch (e2) {} }
   }
 
+  applyI18n();
   attachPlayBarAutoHide();
+  syncBodyState();
+  // 宿主可能用 CSS 全屏（不触发 fullscreenchange）：1 秒轮询兜底
+  setInterval(syncBodyState, 1000);
+
   if (frame) frame.addEventListener('load', attachPlayBarAutoHide);
 
   // 窗口重新获得焦点（切回标签页/退出全屏动画结束）时，把键盘焦点还给游戏
@@ -371,6 +452,7 @@
   });
 
   document.addEventListener('fullscreenchange', function () {
+    syncBodyState();
     // 进/退全屏会改变焦点归属，键盘会落到外层文档上 → 游戏收不到按键
     setTimeout(focusGame, 0);
     if (live && !document.fullscreenElement) {
@@ -720,6 +802,13 @@
    * 顺手把播放壳切到 .full，否则全屏了壳还是 1180×820、游戏画面不会变大。
    */
   function requestPageFullscreen(silent) {
+    try {
+      if (cfg.fullscreen && typeof cfg.fullscreen.set === 'function') {
+        cfg.fullscreen.set(true);
+        syncBodyState();
+        return;
+      }
+    } catch (e) { }
     if (document.fullscreenElement) return;
     var host = window.__webmcPlay;
     try {
@@ -762,7 +851,7 @@
       extraTargets.push({ provider: secondProvider.id, key: key2 });
     }
     startButton.disabled = true;
-    setMessage('正在创建推流会话…');
+    setMessage(t('msg.creating'));
 
     var fps = 30;                                  // 帧率固定 30（60fps 要双倍码率，默认不冒险）
     startButton.disabled = true;
@@ -783,13 +872,13 @@
       });
 
       pendingReplaceId = null;
-      setMessage('正在采集游戏画面…');
+      setMessage(t('msg.capturing'));
       var canvasStream = await captureCanvasStream(fps);
       var stream = canvasStream;
 
       if (wantAudio) {
         // 画面永远取 canvas（同源、干净、不需要选择框）；声音只能靠标签页采集拿到。
-        setMessage('请选择要共享音频的标签页（选当前标签页并勾选「分享标签页音频」）…');
+        setMessage(t('msg.pickTab'));
         var tabStream = await navigator.mediaDevices.getDisplayMedia({
           video: true,
           audio: true,
@@ -801,7 +890,7 @@
         var tabAudio = tabStream.getAudioTracks();
         tabStream.getVideoTracks().forEach(function (t) { try { t.stop(); } catch (e) { } });
         if (!tabAudio.length) {
-          setMessage('浏览器没有给到标签页音频，本次直播只推画面（无声音）。', true);
+          setMessage(t('msg.noAudio'), true);
           wantAudio = false;
         } else {
           stream = new MediaStream([canvasStream.getVideoTracks()[0]].concat(tabAudio));
@@ -904,7 +993,7 @@
       pump(videoConfig, audioConfig, encW, encH, auto.fps);
     }
     ws.onopen = function () {
-      setMessage('已连接服务端，正在等待平台确认（最多 20 秒）…');
+      setMessage(t('msg.connecting'));
       live.pumpTimeout = setTimeout(function () {
         if (!pumped) fail('平台连接超时（串流密钥错误或网络不通）');
       }, 20000);
@@ -925,7 +1014,7 @@
     fab.hidden = false;
     fabText.textContent = '正在连接…';
     button.classList.add('live-on');
-    if (shell) shell.classList.add('live-streaming');
+    syncBodyState();
     // 顶部工具栏的「直播」按钮这时会被 display:none 收起来，
     // 如果它正好是焦点元素，焦点会掉到 body → 游戏收不到键盘。先还给游戏。
     releaseFocusFrom(button);
@@ -1309,7 +1398,7 @@
         var names = downTargets.map(function (t) { return t.provider + '：' + (t.error || '已断开'); }).join('；');
         setMessage('⚠ ' + names + '（服务端正在自动重连）', true);
       } else {
-        setMessage('推流中：' + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps');
+        setMessage(t('msg.live') + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps');
       }
     } else if (stats.state === 'failed') {
       fail(stats.error || '推流失败');
@@ -1358,7 +1447,7 @@
     state.stream.getTracks().forEach(function (track) { try { track.stop(); } catch (e) {} });
     fab.hidden = true;
     button.classList.remove('live-on');
-    if (shell) shell.classList.remove('live-streaming');
+    syncBodyState();
     releaseFocusFrom(null);
     showPlayBar();
     startButton.disabled = false;
@@ -1374,6 +1463,7 @@
   }
 
   async function api(path, options) {
+    if (path.indexOf('/live') === 0) path = API_BASE + path.slice('/live'.length);
     options = options || {};
     var headers = options.headers || {};
     headers['Content-Type'] = 'application/json';
