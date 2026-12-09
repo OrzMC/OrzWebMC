@@ -829,6 +829,11 @@
         + ' · 丢 ' + (live.framesIn ? Math.round((live.dropped || 0) * 100 / live.framesIn) : 0) + '%'
         + ' · 编码队列 ' + queue
         + (live.chunks ? ' · ' + (live.chunkBytes / live.chunks / 1024).toFixed(1) + ' KB/帧' : '')
+        + (live.keyChunks
+          ? ' · 关键帧 ' + live.keyChunks + ' 个/' + Math.round((live.maxChunk || 0) / 1024) + ' KB 最大'
+            + '（均值 ' + Math.round((live.chunkBytes / live.chunks) / 1024 * 10) / 10 + ' KB，比值 '
+            + ((live.maxChunk || 0) / ((live.chunkBytes / live.chunks) || 1)).toFixed(0) + '×）'
+          : '')
         + (live.dupDropped ? ' · 重帧丢 ' + live.dupDropped : '')
         + (live.maxJitterUs > 3000 ? ' · 采集抖动 ' + Math.round(live.maxJitterUs / 1000) + 'ms' : ''));
       lines.push(diagPad('亮度', 8) + '源 ' + (live.srcLum == null ? '?' : live.srcLum)
