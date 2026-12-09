@@ -1043,8 +1043,11 @@
     /* ---- 画面：MediaStreamTrackProcessor（无则退回 <video> + rVFC） ---- */
     var videoTrack = state.stream.getVideoTracks()[0];
 
-    // 每 30 帧采样一次平均亮度（源帧 / 编码画布），用来看清"编码器到底吃到了什么"
-    var lumCanvas = null, lumCtx = null, lumTick = 0;
+    // 每 500ms 采样一次：平均亮度 + 把「编码器实际收到的画面」画到诊断面板的缩略图里。
+    // 这样"看着不暗但数据很暗"这类问题一眼就能看出来。
+    var lumCanvas = null, lumCtx = null, lastLumAt = 0;
+    var thumbCanvas = document.getElementById('live-diag-thumb');
+    var thumbCtx = thumbCanvas ? thumbCanvas.getContext('2d') : null;
     function sampleLum(ctx, w, h) {
       try {
         var d = ctx.getImageData(0, 0, w, h).data;
@@ -1054,12 +1057,13 @@
       } catch (e) { return -1; }
     }
     function measureLum(source, scaled) {
+      var now = Date.now();
+      if (now - lastLumAt < 500) return;
+      lastLumAt = now;
       if (!lumCanvas) {
         lumCanvas = new OffscreenCanvas(32, 18);
         lumCtx = lumCanvas.getContext('2d', { willReadFrequently: true });
       }
-      lumTick++;
-      if (lumTick % 30 !== 0) return;
       try {
         lumCtx.drawImage(source, 0, 0, 32, 18);
         state.srcLum = sampleLum(lumCtx, 32, 18);
@@ -1068,6 +1072,18 @@
           state.outLum = sampleLum(lumCtx, 32, 18);
         } else {
           state.outLum = state.srcLum;
+        }
+        if (thumbCtx) {
+          var tc = thumbCanvas, w = tc.width, h = tc.height;
+          var src = scaled || source;
+          var sw = src.width || src.displayWidth || w;
+          var sh = src.height || src.displayHeight || h;
+          var fit = Math.min(w / sw, h / sh);
+          var dw = Math.round(sw * fit), dh = Math.round(sh * fit);
+          var dx = Math.round((w - dw) / 2), dy = Math.round((h - dh) / 2);
+          thumbCtx.fillStyle = '#000';
+          thumbCtx.fillRect(0, 0, w, h);
+          thumbCtx.drawImage(src, dx, dy, dw, dh);
         }
       } catch (e) { }
     }
@@ -1287,7 +1303,14 @@
       live.state = 'live';
       fabText.textContent = (live.encodeTag ? live.encodeTag + ' · ' : '') + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps';
       updateFabTitle(live.encodeTag, stats.kbps);
-      setMessage('推流中：' + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps');
+      // 某个平台断开时直接提示（服务端会自动重连，重连期间用户能看到原因）
+      var downTargets = (stats.targets || []).filter(function (t) { return t && t.connected === false; });
+      if (downTargets.length) {
+        var names = downTargets.map(function (t) { return t.provider + '：' + (t.error || '已断开'); }).join('；');
+        setMessage('⚠ ' + names + '（服务端正在自动重连）', true);
+      } else {
+        setMessage('推流中：' + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps');
+      }
     } else if (stats.state === 'failed') {
       fail(stats.error || '推流失败');
     } else if (stats.state === 'stopped') {
@@ -1314,6 +1337,8 @@
   }
 
   function stop(reason) {
+    // 停播时把诊断浮层一起收起（它的用途就是排查推流）
+    if (diagPanel) diagPanel.hidden = true;
     if (!live) return;
     var state = live;
     live = null;

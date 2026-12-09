@@ -34,6 +34,18 @@ class RtmpClient(
     private var writer: RtmpChunkWriter? = null
     private var reader: RtmpChunkReader? = null
     private var readerThread: Thread? = null
+    private var pingThread: Thread? = null
+
+    /** 最近一次收到平台任何入站消息的时间（用于判断"平台还活着"）。 */
+    @Volatile
+    private var lastInboundAt: Long = System.currentTimeMillis()
+
+    /** 最近一次 ping 往返成功的时间。 */
+    @Volatile
+    private var lastPongAt: Long = System.currentTimeMillis()
+
+    @Volatile
+    private var inboundMessages: Long = 0
 
     @Volatile
     private var closed = false
@@ -83,6 +95,8 @@ class RtmpClient(
         )
         awaitPublishStart()
         activeStreamId = streamId
+        lastPongAt = System.currentTimeMillis()
+        startPingProbe()
         log.info("rtmp publish started: host={} app={}", target.host, target.app)
     }
 
@@ -104,6 +118,8 @@ class RtmpClient(
         runCatching { socket?.close() }
         readerThread?.interrupt()
         readerThread = null
+        pingThread?.interrupt()
+        pingThread = null
     }
 
     private fun startReader() {
@@ -112,6 +128,8 @@ class RtmpClient(
             try {
                 while (!closed) {
                     val message = reader!!.readMessage()
+                    inboundMessages += 1
+                    lastInboundAt = System.currentTimeMillis()
                     when (message.type) {
                         RtmpChunkWriter.TYPE_USER_CONTROL -> handleUserControl(message.payload)
                         RtmpChunkWriter.TYPE_COMMAND_AMF0, RtmpChunkWriter.TYPE_METADATA -> handleCommand(message.payload)
@@ -135,11 +153,55 @@ class RtmpClient(
         thread.start()
     }
 
+    /**
+     * 每 10 秒主动发一次 RTMP User Control Ping Request；
+     * 连续 30 秒既没收到 ping 响应、也没有任何入站消息 → 判定平台失联。
+     * 走代理时（数据写进本地 TUN 就返回成功）只有这条路能发现"其实已经断了"。
+     */
+    private fun startPingProbe() {
+        val thread = Thread({
+            while (!closed) {
+                try {
+                    Thread.sleep(PING_INTERVAL_MS)
+                } catch (e: InterruptedException) {
+                    return@Thread
+                }
+                if (closed) return@Thread
+                val now = System.currentTimeMillis()
+                val aliveAt = maxOf(lastPongAt, lastInboundAt)
+                if (now - aliveAt > DEAD_AFTER_MS) {
+                    val idle = (now - aliveAt) / 1000
+                    log.warn("rtmp: 平台已 " + idle + " 秒无任何响应（host=" + target.host + "），判定连接已失效")
+                    events.offer(Event.Failed("平台 " + idle + " 秒无响应（网络/代理可能已断开）"))
+                    close()
+                    return@Thread
+                }
+                runCatching {
+                    synchronized(writeLock) {
+                        val stamp = ByteArray(4)
+                        stamp[0] = ((now shr 24) and 0xFF).toByte()
+                        stamp[1] = ((now shr 16) and 0xFF).toByte()
+                        stamp[2] = ((now shr 8) and 0xFF).toByte()
+                        stamp[3] = (now and 0xFF).toByte()
+                        writer?.sendUserControl(EVENT_PING_REQUEST, stamp)
+                    }
+                }
+            }
+        }, "rtmp-ping-${target.host}")
+        thread.isDaemon = true
+        pingThread = thread
+        thread.start()
+    }
+
     private fun handleUserControl(payload: ByteArray) {
         if (payload.size < 6) return
         val event = ((payload[0].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
         if (event == EVENT_PING_REQUEST) {
             writer?.sendUserControl(EVENT_PING_RESPONSE, payload.copyOfRange(2, 6))
+            return
+        }
+        if (event == EVENT_PING_RESPONSE) {
+            lastPongAt = System.currentTimeMillis()
         }
     }
 
@@ -254,6 +316,12 @@ class RtmpClient(
         const val EVENT_PING_REQUEST = 6
         const val EVENT_PING_RESPONSE = 7
         val COMMAND_TIMEOUT: Duration = 10.seconds
+
+        /** 主动探测间隔。 */
+        const val PING_INTERVAL_MS = 10_000L
+
+        /** 30 秒内既无 ping 响应也无任何入站消息 → 认为平台已经不在了（代理半死时只能这样发现）。 */
+        const val DEAD_AFTER_MS = 30_000L
     }
 }
 

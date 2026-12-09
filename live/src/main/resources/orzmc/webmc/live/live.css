@@ -80,3 +80,7 @@
 
 /* ---- 推流中：顶部工具栏的「直播」按钮收起来（开播/停播都走右上角悬浮条） ---- */
 .play-shell.live-streaming .play-bar .bar-button.live{display:none}
+
+.live-diag-thumb-wrap{padding:0 11px 11px;display:flex;flex-direction:column;gap:4px}
+.live-diag-thumb-wrap canvas{width:100%;height:auto;border:1px solid #2f3342;border-radius:6px;background:#000;display:block}
+.live-diag-thumb-wrap span{font-size:10px;color:#6f7787}

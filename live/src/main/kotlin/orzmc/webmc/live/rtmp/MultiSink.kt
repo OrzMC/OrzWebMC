@@ -27,7 +27,7 @@ class MultiSink(
     class Entry(
         val provider: String,
         val redactedTarget: String,
-        val sink: StreamSink,
+        @Volatile var sink: StreamSink,
     ) {
         @Volatile
         var connected: Boolean = false
@@ -43,6 +43,18 @@ class MultiSink(
     }
 
     fun connectedCount(): Int = entries.count { it.connected }
+
+    /** 已经断开的目的小标（用于自动重连）。 */
+    fun downIndexes(): List<Int> = entries.indices.filter { !entries[it].connected }
+
+    /** 用新连接替换某个目标的 sink（自动重连成功时调用）。 */
+    fun replace(index: Int, newSink: StreamSink) {
+        val entry = entries.getOrNull(index) ?: return
+        runCatching { entry.sink.close() }
+        entry.sink = newSink
+        entry.connected = true
+        entry.error = null
+    }
 
     /**
      * 并发连接所有目标：慢/失败的目标不会拖住其它目标（串行时一个超时会让整场开播变慢，

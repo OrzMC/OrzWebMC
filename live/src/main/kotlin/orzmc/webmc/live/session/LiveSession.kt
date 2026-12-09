@@ -1,6 +1,7 @@
 package orzmc.webmc.live.session
 
 import orzmc.webmc.live.LiveRelayConfig
+import orzmc.webmc.live.flv.FlvTag
 import orzmc.webmc.live.flv.FlvTagParser
 import orzmc.webmc.live.provider.StreamProvider
 import orzmc.webmc.live.provider.TargetUrl
@@ -48,6 +49,7 @@ class LiveSession internal constructor(
     private val parser = FlvTagParser(onTag = { tag ->
         val c = client
         if (c != null) {
+            rememberSequenceTag(tag)
             try {
                 c.sendTag(tag)
                 bytesSent += tag.size
@@ -61,6 +63,19 @@ class LiveSession internal constructor(
 
     @Volatile
     private var client: StreamSink? = null
+
+    /** 重连后要重发的「初始化 tag」：metadata / AVC 序列头 / AAC 序列头。 */
+    @Volatile
+    private var metaTag: FlvTag? = null
+
+    @Volatile
+    private var videoSeqTag: FlvTag? = null
+
+    @Volatile
+    private var audioSeqTag: FlvTag? = null
+
+    @Volatile
+    private var lastReconnectAt: Long = 0
 
     @Volatile
     var state: SessionState = SessionState.CONNECTING
@@ -221,9 +236,29 @@ class LiveSession internal constructor(
     }
 
     private fun runWatchdog() {
+        var lastLogAt = startedAt
         try {
             while (state != SessionState.STOPPED && state != SessionState.FAILED) {
                 Thread.sleep(WATCHDOG_MS)
+                if (state == SessionState.LIVE && System.currentTimeMillis() - lastLogAt >= STATUS_LOG_MS) {
+                    lastLogAt = System.currentTimeMillis()
+                    val st = stats()
+                    val targets = st.targets.joinToString(" ") { t ->
+                        if (t.connected) t.provider + ":ok" else t.provider + ":down(" + (t.error ?: "?") + ")"
+                    }
+                    log.info(
+                        "live session {} alive: {}s {}kbps sent={}KB targets=[{}]",
+                        id, st.uptimeMs / 1000, st.kbps, bytesSent / 1024, targets,
+                    )
+                }
+                if (state == SessionState.LIVE && System.currentTimeMillis() - lastReconnectAt > RECONNECT_BACKOFF_MS) {
+                    val multi = client as? MultiSink
+                    val down = multi?.downIndexes() ?: emptyList()
+                    if (multi != null && down.isNotEmpty() && multi.connectedCount() > 0) {
+                        lastReconnectAt = System.currentTimeMillis()
+                        for (i in down) thread("reconnect-$i") { reconnect(multi, i) }
+                    }
+                }
                 if (state == SessionState.LIVE && tagCount == 0L && fedBytes > 64 * 1024) {
                     log.warn("live session {} received {} bytes but parsed 0 FLV tags", id, fedBytes)
                     stop("收到的数据不是合法 FLV（封装不匹配），已停止")
@@ -236,6 +271,39 @@ class LiveSession internal constructor(
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
+        }
+    }
+
+    /** 缓存「初始化 tag」，重连后先重发它们，新连接才有 SPS/PPS/AAC 配置。 */
+    private fun rememberSequenceTag(tag: FlvTag) {
+        try {
+            if (tag.type == FlvTag.SCRIPT) {
+                metaTag = tag
+                return
+            }
+            val b0 = tag.data[tag.offset].toInt() and 0xFF
+            val b1 = tag.data[tag.offset + 1].toInt() and 0xFF
+            if (tag.type == FlvTag.VIDEO && (b0 and 0x0F) == 7 && b1 == 0) videoSeqTag = tag
+            if (tag.type == FlvTag.AUDIO && (b0 ushr 4) == 10 && b1 == 0) audioSeqTag = tag
+        } catch (_: Exception) {
+            // 太短/格式不认识：忽略
+        }
+    }
+
+    private fun reconnect(multi: MultiSink, index: Int) {
+        val target = targets.getOrNull(index) ?: return
+        val provider = providers.getOrElse(index) { providers.first() }
+        try {
+            log.warn("live session {} 目标 {} 已断开，尝试重连…", id, provider.id)
+            val sink = RtmpClient(target, config.connectTimeout)
+            sink.connectAndPublish()
+            multi.replace(index, sink)
+            metaTag?.let { runCatching { sink.sendTag(it) } }
+            videoSeqTag?.let { runCatching { sink.sendTag(it) } }
+            audioSeqTag?.let { runCatching { sink.sendTag(it) } }
+            log.info("live session {} 目标 {} 重连成功（已重发序列头）", id, provider.id)
+        } catch (e: Exception) {
+            log.warn("live session {} 目标 {} 重连失败：{}", id, provider.id, e.message)
         }
     }
 
@@ -257,6 +325,12 @@ class LiveSession internal constructor(
         const val QUEUE_CHUNKS = 64
         const val POLL_MS = 200L
         const val WATCHDOG_MS = 2_000L
+
+        /** 每 30 秒一条健康日志（kbps + 各目标状态）。 */
+        const val STATUS_LOG_MS = 30_000L
+
+        /** 重连退避：失败后至少等 15 秒再试。 */
+        const val RECONNECT_BACKOFF_MS = 15_000L
     }
 }
 
