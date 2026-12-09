@@ -46,12 +46,14 @@ class ProviderCatalog(private val providers: List<StreamProvider>) {
                     name = "YouTube 直播",
                     urlTemplate = "rtmps://a.rtmps.youtube.com/live2/{key}",
                     keyLabel = "串流密钥",
-                    keyHint = "YouTube Studio → 直播 → 直播设置 → 串流密钥",
+                    keyHint = "Studio → 创建 → 开始直播 → 复制「串流密钥」",
                     helpUrl = "https://studio.youtube.com/",
                     maxHeight = minOf(h, 1080),
                     maxFps = minOf(f, 60),
                     maxBitrateKbps = minOf(b, 8000),
-                    note = "YouTube 走 RTMPS（443）；需先在 Studio 里开启直播并等待串流状态。",
+                    note = "新版 YouTube Studio：右上「创建」→「开始直播」，在右侧面板复制「串流密钥」" +
+                        "（旧版「直播 → 直播设置」入口已下线）。推流网址不用填，服务端自动用 " +
+                        "rtmps://a.rtmps.youtube.com:443/live2/<key>。",
                 ),
                 CustomProvider(
                     maxHeight = h,
