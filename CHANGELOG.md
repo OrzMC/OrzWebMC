@@ -55,3 +55,15 @@
 ## 0.1.2 — 2026-11-22
 
 - 播放壳 UI、`/play/raw`、`/embed`；按字节注入修 78MB 客户端 OOM。
+
+## 0.2.1 — 2026-12-09
+
+**新增：X（Twitter）直播**
+
+- 平台下拉里新增「X（Twitter）直播」。同一个输入框接受两种写法：
+  - 整段粘 X 给的推流地址：`rtmps://ingest-….twimg.com:443/live/<key>`（原样使用）；
+  - 只填 `<key>`：服务端拼 `rtmps://ingest-a.twimg.com:443/live/<key>`；
+  - 也接受省略 scheme 的 `ingest-….twimg.com:443/live/<key>`（自动补 `rtmps://`）。
+- X 只收 RTMPS（443），走 TLS；默认白名单已放行 `*.twimg.com` / `live-api-s.twimg.com` / `*.pscp.tv`。
+  地址主机不在这几个里时，把它加进 `WEBMC_STREAM_ALLOWED_HOSTS`。
+- 码率区间按官方建议：1080p30 4500–9000 kbps（目标 6800）。

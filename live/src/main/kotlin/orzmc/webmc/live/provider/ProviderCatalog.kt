@@ -3,7 +3,7 @@ package orzmc.webmc.live.provider
 import orzmc.webmc.live.LiveRelayConfig
 
 /**
- * 平台目录：内置 B 站 / YouTube / 自定义 RTMP，可按配置裁剪。
+ * 平台目录：内置 B 站 / YouTube / X（Twitter）/ 自定义 RTMP，可按配置裁剪。
  *
  * 复用方也可以直接用 [ProviderCatalog] 构造自己的目录（传入自定义 [StreamProvider] 实现），
  * 不需要修改本模块源码。
@@ -54,6 +54,11 @@ class ProviderCatalog(private val providers: List<StreamProvider>) {
                     note = "新版 YouTube Studio：右上「创建」→「开始直播」，在右侧面板复制「串流密钥」" +
                         "（旧版「直播 → 直播设置」入口已下线）。推流网址不用填，服务端自动用 " +
                         "rtmps://a.rtmps.youtube.com:443/live2/<key>。",
+                ),
+                XProvider(
+                    maxHeight = minOf(h, 1080),
+                    maxFps = minOf(f, 60),
+                    maxBitrateKbps = minOf(b, 9000),
                 ),
                 CustomProvider(
                     maxHeight = h,

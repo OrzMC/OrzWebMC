@@ -56,6 +56,11 @@ data class LiveRelayConfig(
             "*.bilivideo.com",
             "a.rtmp.youtube.com",
             "a.rtmps.youtube.com",
+            // X（Twitter）直播：ingest-a/b.twimg.com、live-api-s.twimg.com；
+            // pscp.tv 是 Periscope 时代遗留入口（老账号可能还在用）
+            "*.twimg.com",
+            "live-api-s.twimg.com",
+            "*.pscp.tv",
         )
     }
 }
