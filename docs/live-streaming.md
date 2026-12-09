@@ -600,6 +600,44 @@ navigator.keyboard.lock(['Escape']);   // 只锁 Esc，其它键照旧给浏览�
 | 浏览器 UI（主 custom + 副 YouTube 假密钥） | 摘要显示 `按 自定义 RTMP(S) + YouTube 直播 建议`，推流正常，副平台失败不影响主平台 |
 ---
 
+## 16.5 长时间直播（7×24）能做到哪一步
+
+目标：挂上去就不用管。现状做到了「网络抖一下不会结束直播」，平台侧的长时间保活仍是下一步。
+
+### 16.5.1 已经自愈的三件事
+
+| 情况 | 以前 | 现在 |
+|---|---|---|
+| 服务端发不出去（队列满） | **终止会话**：「推流缓冲已满，已停止推流」 | 丢积压 → **等到下一个关键帧重新对齐** → 重发 metadata/SPS/PPS → 继续推；诊断面板显示「重新对齐 N 次」 |
+| 浏览器 WS 断开 | 终止：「推流连接已断开」 | **指数退避自动重连**（1s→2s→4s→8s→15s 封顶），带旧会话 id 走 `replace`；**复用原采集轨道**，不会弹第二次共享框 |
+| 屏幕/系统休眠 | 直接断 | 推流期间申请 `navigator.wakeLock`（能拿到就阻止息屏） |
+
+队列预算从 4 MB 提到 **8 MB**（≈6.8 Mbps 下 9 秒抖动容忍），可用 `WEBMC_STREAM_QUEUE_MB` 调整（1–64）。
+
+为什么不是「随便丢字节」：FLV tag 边界一旦被切坏，平台解码器会失步（实测变彩条/灰块）。
+所以只能**按 tag 丢、从关键帧接上**——代价是丢几秒画面，而不是整场直播结束。
+
+### 16.5.2 仍然做不到的（Phase 2）
+
+| 限制 | 原因 | 需要什么 |
+|---|---|---|
+| **标签页切到后台会断流** | 游戏停止 `requestAnimationFrame` → canvas 不再产生帧 → 服务端 30 秒收不到数据就停 | 保持窗口在前台/不最小化（已加前台提示）；彻底解决要"无头 Chromium + kiosk"跑 |
+| YouTube 断流超时 | 平台侧 broadcast 会结束 | 持久串流密钥 + 断流窗口内重连（我们已在重连，但超时后需要 YouTube API 重新开播） |
+| B 站断流即结束 | B 站直播一旦断流就关播 | 用 B 站 API 自动重新开播（需要凭据，风险高） |
+| 7 天内存/句柄 | 未做 soak | 长跑脚本 + 定期抓 JS 堆与服务端线程/队列 |
+
+### 16.5.3 冒烟：断线自愈
+
+`scripts/live-smoke/resume.mjs` 会在推流中**从外面把会话掐掉**（`DELETE /live/api/sessions/{id}`），
+然后检查前端是否自动建了新会话并回到 live：
+
+```bash
+node scripts/live-smoke/resume.mjs \
+  --url 'http://127.0.0.1:8430/play?version=26.3&token=devtoken' \
+  --key 'rtmp://127.0.0.1:19350/live/testkey' --token devtoken
+# 期望：{"ok": true, "killedSession": "...", "newSession": "...", "autoReconnect": true}
+```
+
 ## 17. 发版清单（维护者手动触发；2026-12-09 验收通过但暂不发版）
 
 当前状态：分支 `feat/live-streaming`，PR #27，CI 绿、`mergeable`，版本号已设为 `0.2.0`。

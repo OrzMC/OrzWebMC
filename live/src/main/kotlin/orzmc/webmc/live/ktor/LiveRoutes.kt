@@ -265,6 +265,7 @@ private fun LiveSession.toStatsMessage() = StatsMessage(
     bytesSent = stats().bytesSent,
     height = height,
     fps = fps,
+    resyncs = stats().resyncs,
     targets = targetStatuses().map { it.toDto() },
 )
 
@@ -338,6 +339,7 @@ internal data class SessionStatsDto(
     val height: Int,
     val fps: Int,
     val bitrateKbps: Int,
+    val resyncs: Int = 0,
     val targets: List<TargetStatusDto> = emptyList(),
 )
 
@@ -367,6 +369,7 @@ private fun orzmc.webmc.live.session.SessionStats.toDto() = SessionStatsDto(
     height = height,
     fps = fps,
     bitrateKbps = bitrateKbps,
+    resyncs = resyncs,
     targets = targets.map { it.toDto() },
 )
 
@@ -385,5 +388,7 @@ internal data class StatsMessage(
     val bytesSent: Long,
     val height: Int,
     val fps: Int,
+    /** 累计「队列满 → 丢到关键帧重新对齐」次数（0 表示一直顺畅）。 */
+    val resyncs: Int = 0,
     val targets: List<TargetStatusDto> = emptyList(),
 )

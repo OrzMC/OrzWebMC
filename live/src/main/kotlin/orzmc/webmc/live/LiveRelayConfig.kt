@@ -28,8 +28,11 @@ data class LiveRelayConfig(
     val maxHeight: Int = 1080,
     val maxFps: Int = 60,
     val maxBitrateKbps: Int = 8000,
-    /** 单个会话待发队列上限（字节）；超限判定上行不足并终止会话。 */
-    val queueBytes: Int = 4 * 1024 * 1024,
+    /**
+     * 单个会话待发队列上限（字节）。超限不再终止会话，而是丢掉积压、等到下一个关键帧重新对齐
+     * （见 LiveSession.requestResync）。8 MB ≈ 6.8 Mbps 下 9 秒的抖动容忍。
+     */
+    val queueBytes: Int = 8 * 1024 * 1024,
     /** 创建会话后必须在此时长内建立推流连接。 */
     val nonceTtl: Duration = 60.seconds,
     /** 无数据超时：超过该时长没有收到任何媒体分片就结束会话。 */

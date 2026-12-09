@@ -61,6 +61,8 @@ data class Config(
                 maxSessionsPerIp = env("WEBMC_STREAM_MAX_SESSIONS_PER_IP")?.toIntOrNull()?.coerceIn(1, 8) ?: 1,
                 maxHeight = env("WEBMC_STREAM_MAX_HEIGHT")?.toIntOrNull()?.coerceIn(360, 2160) ?: 1080,
                 maxBitrateKbps = env("WEBMC_STREAM_MAX_BITRATE")?.toIntOrNull()?.coerceIn(500, 20_000) ?: 8000,
+                // 抖动容忍：队列满不再断流，只会丢到下一个关键帧（默认 8 MB ≈ 9 秒）
+                queueBytes = (env("WEBMC_STREAM_QUEUE_MB")?.toIntOrNull()?.coerceIn(1, 64) ?: 8) * 1024 * 1024,
             )
         }
 

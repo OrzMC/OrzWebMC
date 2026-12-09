@@ -86,6 +86,17 @@
 
   var live = null;          // 当前推流状态
   var pendingReplaceId = null;  // 重开时要顶掉的旧会话 id
+
+  /* ---- 7×24 自愈状态 ---- */
+  // wantLive：用户希望保持在播。只有它为 true 时，连接断开才自动重连（用户主动停止时置 false）。
+  var wantLive = false;
+  // keepStream：连接断开后保留下来的采集轨道。轨道不能 stop —— 一旦 stop，浏览器会要求用户
+  // 再点一次「共享」才能重新采集，自动重连就没意义了。
+  var keepStream = null;
+  var resumeAttempt = 0;
+  var resumeTimer = 0;
+  var lastWantAudio = false;
+  var wakeLock = null;
   var forceOutputHeight = 0;    // 编码实测跟不上时，下次开播强制用这个高度
   // 排查用：?liveHeight=720 强制编码高度；?liveCodec=avc1.4d4028 强制 codec
   var urlParams = new URLSearchParams(location.search);
@@ -456,6 +467,18 @@
     if (live) setTimeout(focusGame, 0);
   });
 
+  // 7×24：标签页被切到后台/最小化时，游戏停止绘制 → 没有新帧 → 服务端 30 秒收不到数据会停播。
+  // 这个没法在浏览器里"修"，只能提示用户保持窗口在前台（并用唤醒锁阻止系统休眠）。
+  document.addEventListener('visibilitychange', function () {
+    if (!live) return;
+    if (document.hidden) {
+      setMessage('标签页已切到后台：游戏会停止绘制，30 秒内没有画面就会中断推流（长时间直播请保持窗口在前台）', true);
+    } else {
+      acquireWakeLock();
+      setMessage(t('msg.live') + formatDuration((Date.now() - (live.startedAt || Date.now()))) + ' · 已恢复前台', false);
+    }
+  });
+
   document.addEventListener('fullscreenchange', function () {
     syncBodyState();
     // 进/退全屏会改变焦点归属，键盘会落到外层文档上 → 游戏收不到按键
@@ -768,6 +791,7 @@
       lines.push(diagPad('码率', 10) + '目标 ' + (live.bitrateUsed || 0) + ' kbps'
         + (live.auto ? '（区间 ' + live.auto.minKbps + '–' + live.auto.maxKbps + '）' : '')
         + ' · 模式 ' + (live.rateMode || 'variable')
+        + ' · 重新对齐 ' + (live.resyncs || 0) + ' 次'
         + ' · 实测 ' + ((live.measuredKbps == null ? '—' : live.measuredKbps) + ' kbps'));
     }
     if (size) {
@@ -853,6 +877,38 @@
     }
   }
 
+  /**
+   * 建推流会话（HTTP）。start() 与自动重连都走这里。
+   * replace 用旧会话 id 顶掉它，否则会撞「同一来源的推流数已达上限」。
+   */
+  async function createSession(wantAudio) {
+    var mainProvider = provider();
+    var providers = selectedProviders();
+    var p = limitsFor(providers);
+    var key = inputKey.value.trim();
+    if (!key) throw new Error(mainProvider.keyLabel + '不能为空');
+    var extraTargets = [];
+    if (providers.length > 1) {
+      var key2 = inputKey2 ? inputKey2.value.trim() : '';
+      if (!key2) throw new Error('第二个平台（' + providers[1].name + '）的密钥不能为空');
+      extraTargets.push({ provider: providers[1].id, key: key2 });
+    }
+    var created = await api('/live/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify({
+        targets: [{ provider: mainProvider.id, key: key }].concat(extraTargets),
+        // 自动降档后这里要报真实高度，别让平台/日志以为还是 1080p
+        height: Math.min(p.maxHeight, forceOutputHeight || 1080),
+        fps: 30,                                   // 帧率固定 30（60fps 要双倍码率，默认不冒险）
+        bitrateKbps: p.maxBitrateKbps,
+        audio: wantAudio,
+        replace: pendingReplaceId
+      })
+    });
+    pendingReplaceId = null;
+    return created;
+  }
+
   async function start() {
     var mainProvider = provider();
     var providers = selectedProviders();
@@ -877,28 +933,13 @@
     startButton.disabled = true;
     setMessage(t('msg.creating'));
 
-    var fps = 30;                                  // 帧率固定 30（60fps 要双倍码率，默认不冒险）
     startButton.disabled = true;
     var wantAudio = canTab && inputAudio.checked;
 
     try {
-      // replace：重开时把旧会话一起顶掉（否则会撞「同一来源的推流数已达上限」）
-      var created = await api('/live/api/sessions', {
-        method: 'POST',
-        body: JSON.stringify({
-          targets: [{ provider: mainProvider.id, key: key }].concat(extraTargets),
-          // 自动降档后这里要报真实高度，别让平台/日志以为还是 1080p
-          height: Math.min(p.maxHeight, forceOutputHeight || 1080),
-          fps: fps,
-          bitrateKbps: p.maxBitrateKbps,
-          audio: wantAudio,
-          replace: pendingReplaceId
-        })
-      });
-
-      pendingReplaceId = null;
+      var created = await createSession(wantAudio);
       setMessage(t('msg.capturing'));
-      var canvasStream = await captureCanvasStream(fps);
+      var canvasStream = await captureCanvasStream(30);
       var stream = canvasStream;
 
       if (wantAudio) {
@@ -973,6 +1014,8 @@
 
     var ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + created.ingestPath);
     ws.binaryType = 'arraybuffer';
+    // 这一场推流的状态对象：ws 回调里用它判断「是不是我们自己拆的」
+    var state = null;
 
     live = {
       id: created.id,
@@ -1010,6 +1053,7 @@
       timer: 0
     };
 
+    state = live;
     // 等服务端「平台连接成功」再开始发数据，避免连接期间把缓冲撑满
     var pumped = false;
     function startPump() {
@@ -1031,9 +1075,10 @@
       if (stats.type === 'ready' || stats.state === 'live') startPump();
       onStats(stats);
     };
-    ws.onerror = function () { fail('与服务端的连接出错'); };
+    ws.onerror = function () { if (!state || !state.detaching) onConnectionLost('与服务端的连接出错'); };
     ws.onclose = function () {
-      if (live && live.state === 'live') fail('推流连接已断开');
+      if (!state || state.detaching || state !== live) return;
+      onConnectionLost('推流连接已断开');
     };
 
     live.timer = setInterval(flush, 120);
@@ -1050,6 +1095,11 @@
     startButton.disabled = false;
     closeDialog();
 
+    // 从这个时刻起，连接断开就走自动重连（不再直接停止）
+    wantLive = true;
+    resumeAttempt = 0;
+    keepStream = stream;
+    acquireWakeLock();
     track.onended = function () { stop('您停止了屏幕共享'); };
     // 混合模式下画面来自 canvas，用户停止共享时只会结束音轨，也要跟着停。
     stream.getAudioTracks().forEach(function (t) {
@@ -1419,6 +1469,7 @@
       live.state = 'live';
       // 服务端统计的发送码率 = 平台真实收到的码率（诊断面板要看这个）
       live.measuredKbps = stats.kbps;
+      if (typeof stats.resyncs === 'number') live.resyncs = stats.resyncs;
       fabText.textContent = (live.encodeTag ? live.encodeTag + ' · ' : '') + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps';
       updateFabTitle(live.encodeTag, stats.kbps);
       // 某个平台断开时直接提示（服务端会自动重连，重连期间用户能看到原因）
@@ -1455,24 +1506,24 @@
   }
 
   function stop(reason) {
+    // 用户主动停止（或不可自愈的失败）：关掉自愈、放掉采集轨道
+    wantLive = false;
+    keepStream = null;
+    resumeAttempt = 0;
+    if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = 0; }
+    releaseWakeLock();
     // 停播时把诊断浮层一起收起（它的用途就是排查推流）
     if (diagPanel) diagPanel.hidden = true;
     if (!live) return;
     var state = live;
     live = null;
     console.warn('[webmc-live] stop:', reason || '(no reason)', 'wsState=' + (state.ws && state.ws.readyState));
-    clearInterval(state.timer);
-    if (state.pumpTimeout) clearTimeout(state.pumpTimeout);
     try {
       if (state.ws && state.ws.readyState === 1 && reason) {
         state.ws.send(JSON.stringify({ type: 'stop', reason: reason }));
       }
     } catch (e) { }
-    try { state.ws && state.ws.close(); } catch (e) { /* ignore */ }
-    state.encoders.forEach(function (encoder) {
-      try { encoder.flush(); } catch (e) { /* ignore */ }
-      try { encoder.close(); } catch (e) { /* ignore */ }
-    });
+    detachLive(state);
     state.stream.getTracks().forEach(function (track) { try { track.stop(); } catch (e) {} });
     fab.hidden = true;
     button.classList.remove('live-on');
@@ -1482,6 +1533,83 @@
     startButton.disabled = false;
     if (reason) setMessage(reason, false);
     focusGame();
+  }
+
+  /** 拆掉「推流管线」（WS/编码器/定时器），**保留采集轨道**（自动重连要用）。 */
+  function detachLive(state) {
+    if (!state) return;
+    state.detaching = true;
+    clearInterval(state.timer);
+    if (state.pumpTimeout) clearTimeout(state.pumpTimeout);
+    state.encoders.forEach(function (encoder) {
+      try { encoder.flush(); } catch (e) { /* ignore */ }
+      try { encoder.close(); } catch (e) { /* ignore */ }
+    });
+    try { state.ws && state.ws.close(); } catch (e) { /* ignore */ }
+  }
+
+  /**
+   * 连接断了（WS 断开 / 出错）。
+   * 7×24 的目标：**不结束直播**，而是保留采集轨道、退避后重建会话继续推。
+   * 真正没法自愈的情况（画面轨道都没了）才回到弹窗让用户手动重开。
+   */
+  function onConnectionLost(reason) {
+    var state = live;
+    if (!state) return;
+    if (!wantLive) { stop(reason); return; }
+    keepStream = state.stream;
+    lastWantAudio = !!state.audioConfig;
+    detachLive(state);
+    live = null;
+    syncBodyState();
+    resumeAttempt += 1;
+    var delay = Math.min(15000, 1000 * Math.pow(2, Math.min(resumeAttempt - 1, 4)));
+    fab.hidden = false;
+    fabText.textContent = '重连中…';
+    setMessage('推流中断（' + reason + '），' + Math.round(delay / 1000) + ' 秒后自动重连（第 ' + resumeAttempt + ' 次）', true);
+    if (resumeTimer) clearTimeout(resumeTimer);
+    resumeTimer = setTimeout(function () { resumeTimer = 0; resumeOnce(); }, delay);
+  }
+
+  async function resumeOnce() {
+    if (!wantLive) return;
+    var stream = keepStream;
+    var videoTrack = stream && stream.getVideoTracks()[0];
+    if (!stream || !videoTrack || videoTrack.readyState !== 'live') {
+      // 采集断了（游戏 iframe 重载 / 用户停止共享）：没法自己恢复，交回用户
+      wantLive = false;
+      keepStream = null;
+      setMessage('画面采集已中断，无法自动恢复，请点「开始直播」重新开播', true);
+      ensureDialogOpen();
+      return;
+    }
+    try {
+      setMessage('正在自动重连…（第 ' + resumeAttempt + ' 次尝试）');
+      var created = await createSession(lastWantAudio);
+      await beginPush(created, stream, lastWantAudio);
+      setMessage('已自动重连，继续推流', false);
+    } catch (e) {
+      console.warn('[webmc-live] resume failed:', e && e.message);
+      resumeAttempt += 1;
+      var delay = Math.min(15000, 1000 * Math.pow(2, Math.min(resumeAttempt - 1, 4)));
+      setMessage('重连失败（' + errorText(e) + '），' + Math.round(delay / 1000) + ' 秒后重试', true);
+      if (resumeTimer) clearTimeout(resumeTimer);
+      resumeTimer = setTimeout(function () { resumeTimer = 0; resumeOnce(); }, delay);
+    }
+  }
+
+  /** 屏幕唤醒锁：7×24 挂着播时别让系统休眠（拿不到就算了）。 */
+  async function acquireWakeLock() {
+    try {
+      if (!navigator.wakeLock || wakeLock) return;
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', function () { wakeLock = null; });
+    } catch (e) { /* 用户没允许 / 不支持 */ }
+  }
+
+  function releaseWakeLock() {
+    try { if (wakeLock) wakeLock.release(); } catch (e) { /* ignore */ }
+    wakeLock = null;
   }
 
   function errorText(e) {

@@ -45,6 +45,28 @@ ffprobe -hide_banner -loglevel error -show_entries stream=codec_name,width,heigh
 
 `--audio` 会勾上「带上游戏声音」（走 `getDisplayMedia`），无头浏览器下需要额外授权参数，一般留给真机手动验收；默认不勾，纯 canvas 采集。
 
+## 断线自愈（7×24 回归）
+
+推流中从外面把当前会话掐掉，验证前端会自动重连（并且不重新采集）：
+
+```bash
+node scripts/live-smoke/resume.mjs \
+  --url 'http://127.0.0.1:8430/play?version=26.3&token=devtoken' \
+  --key 'rtmp://127.0.0.1:19350/live/testkey' --token devtoken [--wait 16]
+```
+
+期望输出 `ok: true` / `autoReconnect: true` / `newSession` 非空。
+
+⚠️ ffmpeg 当 RTMP 服务端时只接受**一个**连接（`-listen 1` 收完就退出）。
+重连测试要让它循环起来，否则新会话会 `Connection refused`：
+
+```bash
+while true; do
+  ffmpeg -loglevel error -listen 1 -i rtmp://127.0.0.1:19350/live/testkey -c copy -y /tmp/webmc-smoke/out.flv
+  sleep 0.2
+done
+```
+
 ## 已知边界
 
 - 这只验证「协议与封装」正确；画质、帧率、CPU 占用要在真实客户端 + 真实平台上测。

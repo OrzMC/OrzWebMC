@@ -50,11 +50,27 @@ class LiveSession internal constructor(
         val c = client
         if (c != null) {
             rememberSequenceTag(tag)
+            lastTagAt = System.currentTimeMillis()
+            // 队列溢出后进入「重新对齐」：丢掉非关键帧，等到关键帧再重发序列头继续。
+            // 为什么不能随便丢字节：FLV tag 边界一旦被切坏，平台解码器会失步（花屏/彩条）。
+            // 按 tag 丢 + 从关键帧接上，平台侧只是少了一段，不会损坏。
+            if (resync) {
+                if (!isKeyframeStart(tag)) {
+                    skippedTags += 1
+                    return@FlvTagParser
+                }
+                resync = false
+                log.info(
+                    "live session {} 重新对齐完成（丢 {} 个 tag），从关键帧继续",
+                    id, skippedTags,
+                )
+                skippedTags = 0
+                resendSequenceTags(c)
+            }
             try {
                 c.sendTag(tag)
                 bytesSent += tag.size
                 tagCount += 1
-                lastTagAt = System.currentTimeMillis()
             } catch (e: Exception) {
                 fail("推流中断：${e.message ?: "连接已断开"}")
             }
@@ -76,6 +92,18 @@ class LiveSession internal constructor(
 
     @Volatile
     private var lastReconnectAt: Long = 0
+
+    /** 正在「丢到下一个关键帧」。队列溢出时置位，遇到关键帧后清掉。 */
+    @Volatile
+    private var resync = false
+
+    /** 累计重新对齐次数（诊断面板显示）。 */
+    @Volatile
+    var resyncCount: Int = 0
+        private set
+
+    @Volatile
+    private var skippedTags: Long = 0
 
     @Volatile
     var state: SessionState = SessionState.CONNECTING
@@ -120,22 +148,63 @@ class LiveSession internal constructor(
         }
     }
 
-    /** 塞入一个浏览器分片；超出队列预算视为上行不足，直接终止会话而不是丢帧破坏 FLV。 */
+    /**
+     * 塞入一个浏览器分片。
+     *
+     * 队列超预算 = 服务端发不出去（平台变慢/代理被掐/上行不足）。
+     * **不再终止会话**：清空队列并进入「重新对齐」，等下一个关键帧再续推。
+     * 这样网络抖一下的代价是「丢几秒画面」，而不是「直播结束」（7×24 的前提）。
+     */
     fun feed(bytes: ByteArray) {
         if (state == SessionState.FAILED || state == SessionState.STOPPED) return
         val total = queuedBytes.addAndGet(bytes.size)
-        if (total > config.queueBytes) {
-            queuedBytes.addAndGet(-bytes.size)
-            fail("上行带宽不足或客户端卡顿，已停止推流")
+        if (total > config.queueBytes || queue.remainingCapacity() == 0) {
+            queuedBytes.updateAndGet { (it - bytes.size).coerceAtLeast(0) }
+            requestResync()
             return
         }
         if (!queue.offer(bytes)) {
-            queuedBytes.addAndGet(-bytes.size)
-            fail("推流缓冲已满，已停止推流")
+            queuedBytes.updateAndGet { (it - bytes.size).coerceAtLeast(0) }
+            requestResync()
             return
         }
         lastFeedAt = System.currentTimeMillis()
         fedBytes += bytes.size
+    }
+
+    /** 丢弃积压并标记「等到下一个关键帧再续推」。可重复触发（每次都会重新对齐）。 */
+    private fun requestResync() {
+        queue.clear()
+        queuedBytes.set(0)
+        resync = false
+        skippedTags = 0
+        if (!resync) {
+            resync = true
+            resyncCount += 1
+            log.warn(
+                "live session {} 发送队列满（{} kbps 推不动），丢到下一个关键帧重新对齐（第 {} 次）",
+                id, bitrateKbps, resyncCount,
+            )
+        }
+    }
+
+    /**
+     * FLV 视频 tag：首字节高 4 位 = frameType（1 关键帧 / 2 中间帧），低 4 位 = codecId（7 = AVC）；
+     * 第二字节 = AVCPacketType（0 表示序列头，不算可续推的点）。
+     */
+    private fun isKeyframeStart(tag: FlvTag): Boolean {
+        if (tag.type != FlvTag.VIDEO || tag.size < 2) return false
+        val b0 = tag.data[tag.offset].toInt() and 0xFF
+        val b1 = tag.data[tag.offset + 1].toInt() and 0xFF
+        val frameType = (b0 shr 4) and 0x0F
+        return b1 != 0 && frameType == 1
+    }
+
+    /** 重新对齐后新连接需要 SPS/PPS/AAC 配置，否则平台解得出来一坨绿屏。 */
+    private fun resendSequenceTags(sink: StreamSink) {
+        metaTag?.let { runCatching { sink.sendTag(it) } }
+        videoSeqTag?.let { runCatching { sink.sendTag(it) } }
+        audioSeqTag?.let { runCatching { sink.sendTag(it) } }
     }
 
     fun stats(): SessionStats = SessionStats(
@@ -152,6 +221,7 @@ class LiveSession internal constructor(
         height = height,
         fps = fps,
         bitrateKbps = bitrateKbps,
+        resyncs = resyncCount,
         targets = targetStatuses(),
     )
 
@@ -254,7 +324,8 @@ class LiveSession internal constructor(
                 if (state == SessionState.LIVE && System.currentTimeMillis() - lastReconnectAt > RECONNECT_BACKOFF_MS) {
                     val multi = client as? MultiSink
                     val down = multi?.downIndexes() ?: emptyList()
-                    if (multi != null && down.isNotEmpty() && multi.connectedCount() > 0) {
+                    // 所有目标都断开时同样要重连（7×24 不能因为一次全掉就躺平）
+                    if (multi != null && down.isNotEmpty()) {
                         lastReconnectAt = System.currentTimeMillis()
                         for (i in down) thread("reconnect-$i") { reconnect(multi, i) }
                     }
@@ -298,9 +369,7 @@ class LiveSession internal constructor(
             val sink = RtmpClient(target, config.connectTimeout)
             sink.connectAndPublish()
             multi.replace(index, sink)
-            metaTag?.let { runCatching { sink.sendTag(it) } }
-            videoSeqTag?.let { runCatching { sink.sendTag(it) } }
-            audioSeqTag?.let { runCatching { sink.sendTag(it) } }
+            resendSequenceTags(sink)
             log.info("live session {} 目标 {} 重连成功（已重发序列头）", id, provider.id)
         } catch (e: Exception) {
             log.warn("live session {} 目标 {} 重连失败：{}", id, provider.id, e.message)
@@ -322,7 +391,9 @@ class LiveSession internal constructor(
         Thread(body, name).apply { isDaemon = true; start() }
 
     private companion object {
-        const val QUEUE_CHUNKS = 64
+        // 分片数只是兜底：真正的预算是 config.queueBytes（字节）。
+        // 客户端每 120ms 发一帧分片，256 片 ≈ 30 秒，远大于字节预算，不会先撞这个。
+        const val QUEUE_CHUNKS = 256
         const val POLL_MS = 200L
         const val WATCHDOG_MS = 2_000L
 
@@ -346,5 +417,7 @@ data class SessionStats(
     val height: Int,
     val fps: Int,
     val bitrateKbps: Int,
+    /** 累计「重新对齐」次数（队列满导致的跳帧恢复）。 */
+    val resyncs: Int = 0,
     val targets: List<TargetStatus> = emptyList(),
 )
