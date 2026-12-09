@@ -494,6 +494,22 @@ __webmcLiveDebug().encode
 - **进/退全屏、开流、共享选择框都会抢焦点**，游戏会收不到按键。代码在 `fullscreenchange`、
   开流成功、点悬浮条按钮之后都会调 `focusGame()` 把焦点交回 iframe。
 
+### 14.4 踩坑记录：VideoFrame 没有 width/height（2026-12-09）
+
+`VideoFrame` 只有 `displayWidth/displayHeight/codedWidth/codedHeight`，**没有 `.width/.height`**。
+早期代码用 `source.width !== width` 判断是否需要缩放，结果：
+
+- `undefined !== 1920` 永远成立 → 每帧都走「缩放画布」分支；
+- `fit = width / undefined` → `NaN` → `drawImage(source, NaN, NaN, NaN, NaN)` 什么都没画；
+- 编码器收到的是一整块**黑画布**：码率只有 100~200 kbps，平台侧直接黑屏。
+
+现象就是「1080p 推流却只有 200 kbps / YouTube 无画面」。修好后同一份冒烟录制从黑屏变成正常画面。
+诊断面板为此加了 `画面亮度（源 / 编码画布，0 = 全黑）` 和 `帧大小（B/帧平均、最大、关键帧数）` 两行，
+以后再出现类似问题一眼能定位。
+
+另外顺手修掉一个关键帧间隔 bug：`rel - lastKeyTs >= 2000` 里的 `rel` 单位是**微秒**，
+写成 2000 等于 2 ms → 每帧都是关键帧（码率全被吃掉）。已改为 `>= 2000000`（2 秒）。
+
 ## 16. 多平台同播（服务端扇出）
 
 一条流同时推到 **B 站 + YouTube**：客户端**只采集/编码一次、只发一条 WebSocket**，

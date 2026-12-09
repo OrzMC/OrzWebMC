@@ -38,6 +38,9 @@
   var live = null;          // 当前推流状态
   var pendingReplaceId = null;  // 重开时要顶掉的旧会话 id
   var forceOutputHeight = 0;    // 编码实测跟不上时，下次开播强制用这个高度
+  // 排查用：?liveHeight=720 强制编码高度；?liveCodec=avc1.4d4028 强制 codec
+  var urlParams = new URLSearchParams(location.search);
+  var debugHeight = Number(urlParams.get('liveHeight')) || 0;
   var autoDownscaled = false;   // 本次页面会话是否已自动降过档（避免来回跳）
   var hasEncoder = !!(window.VideoEncoder && window.VideoFrame);
   // 标签页采集（含声音）需要安全上下文：localhost / HTTPS。局域网 HTTP 下没有 mediaDevices。
@@ -584,6 +587,11 @@
         + ' · 待发 ' + Math.round((live.pendingBytes || 0) / 1024) + ' KB'
         + ' · WS 缓冲 ' + (live.ws ? Math.round(live.ws.bufferedAmount / 1024) : '?') + ' KB'
         + ' · 状态 ' + (live.ws ? live.ws.readyState : '?'));
+      lines.push(diagPad('画面亮度', 10) + '源 ' + (live.srcLum == null ? '?' : live.srcLum)
+        + ' · 编码画布 ' + (live.outLum == null ? '?' : live.outLum) + '（0 = 全黑）');
+      lines.push(diagPad('帧大小', 10) + (live.chunks ? Math.round(live.chunkBytes / live.chunks) + ' B/帧平均'
+        + ' · 最大 ' + Math.round((live.maxChunk || 0) / 1024) + ' KB'
+        + ' · 关键帧 ' + (live.keyChunks || 0) + ' 个' : '—'));
       lines.push(diagPad('编码器', 10) + (live.videoConfig ? live.videoConfig.codec : '?')
         + ' · ' + (live.hw || '?')
         + ' · 出片 ' + (live.outputFps || 0) + '/s'
@@ -757,7 +765,7 @@
     var srcH = settings.height || fallback.height || 720;
 
     var p = provider();
-    var auto = autoProfile(srcW, srcH, p, forceOutputHeight || 0);
+    var auto = autoProfile(srcW, srcH, p, debugHeight || forceOutputHeight || 0);
     var encW = auto.width;
     var encH = auto.height;
     var bitrateUsed = auto.bitrateKbps;
@@ -888,6 +896,10 @@
       }
       var data = new Uint8Array(chunk.byteLength);
       chunk.copyTo(data);
+      state.chunks = (state.chunks || 0) + 1;
+      state.chunkBytes = (state.chunkBytes || 0) + data.length;
+      if (data.length > (state.maxChunk || 0)) state.maxChunk = data.length;
+      if (chunk.type === 'key') state.keyChunks = (state.keyChunks || 0) + 1;
       if (!state.avcC) {
         state.noConfig = (state.noConfig || 0) + 1;
         if (state.noConfig === 90) fail('编码器没有返回 AVC 配置，无法封装 FLV');
@@ -962,6 +974,35 @@
 
     /* ---- 画面：MediaStreamTrackProcessor（无则退回 <video> + rVFC） ---- */
     var videoTrack = state.stream.getVideoTracks()[0];
+
+    // 每 30 帧采样一次平均亮度（源帧 / 编码画布），用来看清"编码器到底吃到了什么"
+    var lumCanvas = null, lumCtx = null, lumTick = 0;
+    function sampleLum(ctx, w, h) {
+      try {
+        var d = ctx.getImageData(0, 0, w, h).data;
+        var sum = 0;
+        for (var i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+        return Math.round(sum / (d.length / 4) / 3);
+      } catch (e) { return -1; }
+    }
+    function measureLum(source, scaled) {
+      if (!lumCanvas) {
+        lumCanvas = new OffscreenCanvas(32, 18);
+        lumCtx = lumCanvas.getContext('2d', { willReadFrequently: true });
+      }
+      lumTick++;
+      if (lumTick % 30 !== 0) return;
+      try {
+        lumCtx.drawImage(source, 0, 0, 32, 18);
+        state.srcLum = sampleLum(lumCtx, 32, 18);
+        if (scaled) {
+          lumCtx.drawImage(scaled, 0, 0, 32, 18);
+          state.outLum = sampleLum(lumCtx, 32, 18);
+        } else {
+          state.outLum = state.srcLum;
+        }
+      } catch (e) { }
+    }
 
     /**
      * 码率自适应：连续卡顿才降，持续稳定才升，范围限制在平台建议区间。
@@ -1048,30 +1089,41 @@
       }
       if (videoBase < 0) videoBase = timestamp;
       var rel = timestamp - videoBase;
-      var key = state.lastKeyTs < 0 || rel - state.lastKeyTs >= 2000;
+      // rel 单位是微秒：2 000 000 µs = 2 秒一个关键帧（之前写成 2000 变成了 2ms → 每帧都是关键帧，
+      // 码率全被关键帧吃掉，平台侧看起来像黑屏/花屏）
+      var key = state.lastKeyTs < 0 || rel - state.lastKeyTs >= 2000000;
       if (key) state.lastKeyTs = rel;
       var target = source;
       try {
-        var needCanvas = source.width !== width || source.height !== height;
+        // VideoFrame 没有 .width/.height（只有 displayWidth/codedWidth）：
+        // 之前拿 undefined 比较，永远走缩放分支，又把 NaN 传给 drawImage → 画布全黑，
+        // 编码出来就是黑屏、码率只有一两百 kbps。
+        var sw = source.displayWidth || source.codedWidth || width;
+        var sh = source.displayHeight || source.codedHeight || height;
+        var needCanvas = sw !== width || sh !== height;
         state.scaled = needCanvas;
+        try { measureLum(source, null); } catch (e) { }
         if (needCanvas) {
           if (!state.canvas) {
             state.canvas = new OffscreenCanvas(width, height);
-            state.ctx = state.canvas.getContext('2d', { alpha: false, desynchronized: true });
+            // 不能用 desynchronized: 这个画布要被 new VideoFrame() 读回，
+            // desync 下读到的常常是空表面（编码出来全黑）
+            state.ctx = state.canvas.getContext('2d', { alpha: false });
           }
           {
             // 源尺寸 ≠ 编码尺寸          } else {
             // 源尺寸 ≠ 编码尺寸（Esc 退出全屏 / 改窗口）时等比缩放 + 上下黑边，
             // 不要直接拉伸，否则画面会被压扁。
-            var fit = Math.min(width / source.width, height / source.height);
-            var fW = Math.max(2, Math.round(source.width * fit));
-            var fH = Math.max(2, Math.round(source.height * fit));
+            var fit = Math.min(width / sw, height / sh);
+            var fW = Math.max(2, Math.round(sw * fit));
+            var fH = Math.max(2, Math.round(sh * fit));
             var fx = Math.round((width - fW) / 2);
             var fy = Math.round((height - fH) / 2);
             state.ctx.fillStyle = '#000';
             state.ctx.fillRect(0, 0, width, height);
             state.ctx.drawImage(source, fx, fy, fW, fH);
           }
+          try { measureLum(state.canvas, state.canvas); } catch (e) { }
           target = new VideoFrame(state.canvas, { timestamp: timestamp });
           source.close();
         }
