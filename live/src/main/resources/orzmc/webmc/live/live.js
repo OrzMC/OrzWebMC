@@ -477,7 +477,7 @@
     if (d.mode === 'resize') {
       // pointermove 本身已按帧合并（Chrome 每帧只派发一次），这里直接落样式即可，
       // 再套一层 rAF 反而在掉帧时显得"不跟手"
-      d.geo = previewResizeGeo(d, dx, dy);
+      d.geo = previewResizeGeo(d, dx, dy, e.shiftKey);
       flushPreviewDrag();
       return;
     }
@@ -491,20 +491,53 @@
     };
   }
 
-  function previewResizeGeo(d, dx, dy) {
+  /**
+   * 按拖动方向算出新的窗口几何。
+   * shift=true 时按「拖动开始时的窗口长宽比」等比缩放：
+   * 角手柄取位移更大的那个轴作驱动，边手柄由被拖的边驱动，另一端保持中心/对角不动。
+   */
+  function previewResizeGeo(d, dx, dy, shift) {
     var b = d.base, dir = d.dir;
+    var ratio = b.width / b.height;
+    var horiz = dir.indexOf('e') >= 0 || dir.indexOf('w') >= 0;
+    var vert = dir.indexOf('n') >= 0 || dir.indexOf('s') >= 0;
     var g = { left: b.left, top: b.top, width: b.width, height: b.height };
-    if (dir.indexOf('e') >= 0) g.width = b.width + dx;
-    if (dir.indexOf('s') >= 0) g.height = b.height + dy;
-    if (dir.indexOf('w') >= 0) { g.width = b.width - dx; g.left = b.left + dx; }
-    if (dir.indexOf('n') >= 0) { g.height = b.height - dy; g.top = b.top + dy; }
-    if (g.width < PREVIEW_MIN_W) {
-      if (dir.indexOf('w') >= 0) g.left = b.left + b.width - PREVIEW_MIN_W;
-      g.width = PREVIEW_MIN_W;
+    if (horiz) g.width = dir.indexOf('e') >= 0 ? b.width + dx : b.width - dx;
+    if (vert) g.height = dir.indexOf('s') >= 0 ? b.height + dy : b.height - dy;
+
+    if (shift) {
+      var driveWidth = horiz && vert ? Math.abs(dx) >= Math.abs(dy) : horiz;
+      if (driveWidth) {
+        g.height = g.width / ratio;
+        if (!vert) g.top = b.top + (b.height - g.height) / 2;   // 边手柄：垂直居中
+      } else {
+        g.width = g.height * ratio;
+        if (!horiz) g.left = b.left + (b.width - g.width) / 2;  // 边手柄：水平居中
+      }
     }
-    if (g.height < PREVIEW_MIN_H) {
-      if (dir.indexOf('n') >= 0) g.top = b.top + b.height - PREVIEW_MIN_H;
-      g.height = PREVIEW_MIN_H;
+    // 被拖的对边/对角固定
+    if (dir.indexOf('w') >= 0) g.left = b.left + b.width - g.width;
+    if (dir.indexOf('n') >= 0) g.top = b.top + b.height - g.height;
+
+    if (shift) {
+      // 等比时最小尺寸要一起收，否则比例会被拉坏
+      if (g.width < PREVIEW_MIN_W || g.height < PREVIEW_MIN_H) {
+        var w = Math.max(PREVIEW_MIN_W, PREVIEW_MIN_H * ratio);
+        var h = w / ratio;
+        if (dir.indexOf('w') >= 0) g.left = b.left + b.width - w;
+        if (dir.indexOf('n') >= 0) g.top = b.top + b.height - h;
+        g.width = w;
+        g.height = h;
+      }
+    } else {
+      if (g.width < PREVIEW_MIN_W) {
+        if (dir.indexOf('w') >= 0) g.left = b.left + b.width - PREVIEW_MIN_W;
+        g.width = PREVIEW_MIN_W;
+      }
+      if (g.height < PREVIEW_MIN_H) {
+        if (dir.indexOf('n') >= 0) g.top = b.top + b.height - PREVIEW_MIN_H;
+        g.height = PREVIEW_MIN_H;
+      }
     }
     return {
       left: Math.round(g.left),
@@ -829,7 +862,7 @@
   var previewStatsBar = previewPanel && previewPanel.querySelector('.live-preview-stats');
   if (previewStatsBar) previewStatsBar.addEventListener('pointerdown', function (e) { beginPreviewDrag(e, 'move'); });
   if (previewPanel) {
-    previewPanel.title = '拖动标题栏或画面移动；拖动四边/四角缩放；双击标题栏回到默认位置';
+    previewPanel.title = '拖动标题栏或画面移动；拖动四边/四角缩放（按住 Shift 等比）；双击标题栏回到默认位置';
     previewHead && previewHead.addEventListener('dblclick', function () {
       applyPreviewGeo(defaultPreviewGeo());
       savePreviewGeo();

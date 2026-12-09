@@ -514,6 +514,7 @@ node scripts/live-smoke/e2e.mjs --url … --key … --mode canvas --preview
 |---|---|
 | 拖标题栏 | 移动窗口（位置会记住） |
 | 拖任意一边 / 角 | 缩放窗口（最小 280×170，跨到最小尺寸时对面边钉住不动） |
+| **按住 Shift 拖边/角** | **等比缩放**（以按下时窗口的长宽比为基准；角手柄取位移大的轴驱动，边手柄另一端保持中心不动，缩到最小仍不变形） |
 | 拖画面 / 状态栏 | 同样能移动窗口（不用非得抓标题栏） |
 | 双击标题栏 | 回到默认位置（右下角、默认大小） |
 | 点标题栏 `⤢` | 铺满屏幕，画面等比放到最大（1080p 素材在 1080p 屏幕上即 1:1） |
@@ -531,6 +532,7 @@ node scripts/live-smoke/e2e.mjs --url … --key … --mode canvas --preview
 | **指针捕获** | `setPointerCapture()`：指针划过游戏 iframe（另一个文档）时事件仍回到捕获元素。**这是"拖快了就失效"的根因** —— 之前监听 `window.pointermove`，指针一进 iframe 事件就断了 |
 | 移动 | 拖动期间**只改 `transform: translate3d()`**（合成层，一次布局都不做），松手才把位移提交成 `left/top` |
 | 缩放 | 每个 `pointermove` 直接写样式（pointermove 本身已按帧合并，不再套 rAF，否则掉帧时更不跟手）；面板尺寸减掉缓存的「标题栏+状态栏」高度直接算出画面区尺寸，不读布局 |
+| 等比缩放 | `ev.shiftKey` 传给 `previewResizeGeo(d, dx, dy, shift)`：按 `d.base` 的宽高比换算另一维；角手柄用 `|dx| >= |dy|` 决定驱动轴，边手柄把未驱动方向居中；最小尺寸按比例一起收（`w = max(MIN_W, MIN_H × ratio)`），否则比例会被 clip 拉坏 |
 | 拖动期性能 | 加 `.moving/.resizing` 关掉 `backdrop-filter`（大面积模糊重绘是掉帧主因），底色换成纯色 |
 | 点击 vs 拖动 | 位移 < 3px 视为点击（画面区 → 冻结/继续），否则视为拖动 |
 | 画面 | `.live-preview-stage` 用 flex 撑满剩余空间，canvas 由 `fitPreviewCanvas()` 按 `min(宽比, 高比)` 居中摆放（多余空间留黑边），比例永不拉伸 |
