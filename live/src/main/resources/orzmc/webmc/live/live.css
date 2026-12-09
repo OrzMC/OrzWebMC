@@ -73,6 +73,7 @@
 
 .live-foot .live-grow-left{margin-right:auto}
 
-/* ---- 推流中自动隐藏顶部工具栏（几秒不动鼠标就淡出，动一下再出来） ---- */
-.play-shell.live-streaming .play-bar{opacity:0;pointer-events:none;transition:opacity .35s ease}
-.play-shell.live-streaming .play-bar.live-show{opacity:1;pointer-events:auto}
+/* ---- 只有「全屏」时顶部工具栏才会盖住游戏：推流时几秒不动鼠标就淡出，动一下再出来。
+       小窗状态下工具栏在画面上方、不遮挡游戏，保持常显。 ---- */
+.play-shell.full.live-streaming .play-bar{opacity:0;pointer-events:none;transition:opacity .35s ease}
+.play-shell.full.live-streaming .play-bar.live-show{opacity:1;pointer-events:auto}
