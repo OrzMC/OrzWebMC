@@ -29,21 +29,8 @@
   var inputKey = document.getElementById('live-key');
   var labelKey = document.getElementById('live-key-label');
   var autoSummary = document.getElementById('live-auto-summary');
-  var inputUpscale = document.getElementById('live-upscale');
-  var upscaleWrap = document.getElementById('live-upscale-wrap');
-  var upscaleText = document.getElementById('live-upscale-text');
   var inputAudio = document.getElementById('live-audio');
   var inputHidebar = document.getElementById('live-hidebar');
-
-  // 「放大到 XXXp」偏好：客户端内部分辨率固定时，用户可能想按平台上限输出
-  (function initUpscale() {
-    if (!inputUpscale) return;
-    try { inputUpscale.checked = localStorage.getItem('webmc.live.upscale') === '1'; } catch (e) { }
-    inputUpscale.addEventListener('change', function () {
-      try { localStorage.setItem('webmc.live.upscale', inputUpscale.checked ? '1' : '0'); } catch (e) { }
-      updateAutoSummary();
-    });
-  })();
   var message = document.getElementById('live-message');
   var startButton = document.getElementById('live-start');
   var fabText = document.getElementById('live-fab-text');
@@ -173,20 +160,17 @@
    * 自动档位：按「当前画面尺寸」+「平台建议」决定分辨率/帧率/码率，用户不用选。
    * tier 向下取标准档（2160/1440/1080/720/480），帧率只给 30（60fps 需两倍码率与编码能力）。
    */
-  function autoProfile(srcW, srcH, p, upscale) {
+  function autoProfile(srcW, srcH, p) {
     var tiers = [2160, 1440, 1080, 720, 480];
     var cap = Math.min(p.maxHeight, 1080);
-    // upscale=true：忽略源尺寸，直接按平台上限出
-    var h = upscale ? cap : Math.min(srcH || 720, cap);
-    if (!upscale) {
-      // 就近往上贴一档：1080p 屏幕的浏览器视口通常只有 1000~1040px（含窗口边框/任务栏），
-      // 严格向下取档就会永远停在 720p。源尺寸达到上一档的 80% 就按上一档推（放大 ≤20%，肉眼无感）。
-      var next = 0;
-      for (var i = 0; i < tiers.length; i++) {
-        if (tiers[i] > h && tiers[i] <= cap) next = tiers[i];
-      }
-      if (next && h / next >= 0.8) h = next;
+    var h = Math.min(srcH || 720, cap);
+    // 就近往上贴一档：1080p 屏幕的浏览器视口通常只有 1000~1040px（含标签栏/任务栏），
+    // 严格向下取档就会永远停在 720p。源尺寸达到上一档的 80% 就按上一档推（放大 ≤20%，肉眼无感）。
+    var next = 0;
+    for (var i = 0; i < tiers.length; i++) {
+      if (tiers[i] > h && tiers[i] <= cap) next = tiers[i];
     }
+    if (next && h / next >= 0.8) h = next;
     var tier = 480;
     for (var i = 0; i < tiers.length; i++) {
       if (tiers[i] <= h) { tier = tiers[i]; break; }
@@ -211,21 +195,6 @@
     return canvas ? { width: canvas.width, height: canvas.height } : null;
   }
 
-  var UPSCALE_KEY = 'webmc.live.upscale';
-
-  function wantUpscale() {
-    return !!(inputUpscale && inputUpscale.checked);
-  }
-
-  /**
-   * 源画面比平台上限小时，要不要按平台上限输出（纯放大，不会更清晰，
-   * 但平台据此给出更高画质档位；例如 YouTube 源 720p → 输出 1080p）。
-   */
-  function effectiveUpscale(w, h, p) {
-    var cap = Math.min(p.maxHeight, 1080);
-    return wantUpscale() && !!h && h < cap;
-  }
-
   /** 弹窗里的只读摘要：一行说清「会自动推什么」，细节放 title。 */
   function updateAutoSummary() {
     if (!autoSummary) return;
@@ -233,21 +202,13 @@
     var size = currentCanvasSize();
     var cap = Math.min(p.maxHeight, 1080);
     var srcH = size ? size.height : 720;
-    var canUpscale = !!size && srcH < cap;
-    if (upscaleWrap) upscaleWrap.hidden = !canUpscale;
-    if (upscaleText && canUpscale) upscaleText.textContent = '放大到 ' + cap + 'p';
-    var up = canUpscale && wantUpscale();
-    var profile = autoProfile(size ? size.width : 1280, srcH, p, up);
+    var profile = autoProfile(size ? size.width : 1280, srcH, p);
     var src = size ? size.width + '×' + size.height : '等待客户端渲染';
     autoSummary.textContent = profile.height + 'p · ' + profile.fps + 'fps · '
-      + (profile.bitrateKbps / 1000).toFixed(1) + ' Mbps · '
-      + (up ? '放大自 ' + src : '画面 ' + src);
+      + (profile.bitrateKbps / 1000).toFixed(1) + ' Mbps · 画面 ' + src;
     var tip = '按当前画面尺寸与平台建议自动选择';
-    if (canUpscale) {
-      tip += up
-        ? '；源只有 ' + src + '，' + cap + 'p 是放大输出，细节不会增加，只是让平台给到 ' + cap + 'p 档位'
-        : '；按源推 ' + profile.height + 'p 最清晰。点工具栏「全屏」让画面涨到 ~' + cap + 'p 会自动升档；'
-          + '窗口模式下想直接推 ' + cap + 'p 就勾「放大到 ' + cap + 'p」';
+    if (size && profile.height < cap) {
+      tip += '；按源推 ' + profile.height + 'p 最清晰。点工具栏「全屏」让画面变大，会自动升到 ' + cap + 'p';
     }
     autoSummary.title = tip;
   }
@@ -1207,8 +1168,7 @@
     setMessage('正在创建推流会话…');
 
     var size = currentCanvasSize();
-    var auto = autoProfile(size ? size.width : 1280, size ? size.height : 720, p,
-      effectiveUpscale(size ? size.width : 1280, size ? size.height : 720, p));
+    var auto = autoProfile(size ? size.width : 1280, size ? size.height : 720, p);
     var fps = auto.fps;
     var height = auto.height;
     var mode = selectMode.value;
@@ -1317,7 +1277,7 @@
     }
 
     var p = provider();
-    var auto = autoProfile(srcW, srcH, p, effectiveUpscale(srcW, srcH, p));
+    var auto = autoProfile(srcW, srcH, p);
     var encW = auto.width;
     var encH = auto.height;
     var bitrateUsed = auto.bitrateKbps;
@@ -1511,7 +1471,7 @@
       var now = Date.now();
       if (now - state.lastReconfigureAt < 8000) return;
       var limits = provider();
-      var desired = autoProfile(srcW, srcH, limits, effectiveUpscale(srcW, srcH, limits));
+      var desired = autoProfile(srcW, srcH, limits);
       var aspectNow = width / height;
       var aspectNew = desired.width / desired.height;
       var aspectChanged = Math.abs(aspectNow - aspectNew) / aspectNew > 0.02;
