@@ -4,6 +4,13 @@ services:
     # 也可用发布镜像：image: ghcr.io/orzmc/orzmc-webmc:0.2.0
     image: orzmc-webmc:0.2.0
     restart: unless-stopped
+    # docker 自己也存一份 stdout 日志（docker logs 看的那个）。默认 json-file 驱动**没有大小上限**，
+    # 7×24 跑下去光这一份就能把磁盘吃满，所以这里显式限制；应用内还有一份带轮换的文件日志。
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - "127.0.0.1:8300:8300"   # 本机用：只绑回环，不暴露到局域网/公网
       # 局域网/手机访问时改成下一行，并在防火墙放行 8300：

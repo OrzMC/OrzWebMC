@@ -676,13 +676,36 @@ node scripts/live-smoke/resume.mjs \
 > 目的：**挂一晚上，早上发现断了，也能查出是在哪一步断的。**
 > 这一节讲日志在哪、每行什么意思、常见症状对应哪一行。
 
-### 16.6.1 日志在哪
+### 16.6.1 日志在哪 · 怎么轮换（不会吃满磁盘）
 
 | 场景 | 位置 |
 |---|---|
-| 本机 `./scripts/run-local.sh` | `webmc-data/logs/webmc.log`（按天 + 10MB 滚动，保留 30 天） |
+| 本机 `./scripts/run-local.sh` | `webmc-data/logs/webmc.log` |
 | Docker | `/data/logs/webmc.log`（compose 已设 `WEBMC_LOG_DIR=/data/logs`，落在卷里） |
-| 覆盖目录 | `WEBMC_LOG_DIR=/some/dir` |
+
+**轮换**（logback `SizeAndTimeBasedRollingPolicy`，历史文件自动 gzip）：
+
+- 每天切一个文件，当天超过上限再切成 `.1/.2…`；
+- 超过保留天数 / 总量上限的**最老文件自动删除** —— 磁盘占用有硬上限，7×24 也不会涨。
+
+| 环境变量 | 默认 | 说明 |
+|---|---|---|
+| `WEBMC_LOG_DIR` | `logs` | 目录（本机脚本默认 `webmc-data/logs`，compose 默认 `/data/logs`） |
+| `WEBMC_LOG_MAX_FILE` | `10MB` | 单个日志文件上限（超了就切下一个） |
+| `WEBMC_LOG_MAX_DAYS` | `14` | 保留天数 |
+| `WEBMC_LOG_TOTAL` | `100MB` | **所有历史日志的总量硬上限**（最关键的一条） |
+
+按现在的量（30 秒一条健康日志 + 事件），一天大约 **几百 KB**，10MB 能覆盖很久；
+真正兜底的是 `WEBMC_LOG_TOTAL`。
+
+启动时会打一行生效配置 + 磁盘余量，方便确认：
+
+```
+logs: dir=webmc-data/logs rotate=10MB/day keep=14d cap=100MB free=213480MB
+```
+
+> ⚠️ Docker 用户注意：`docker logs` 那份由 **docker 自己的驱动**管，默认 `json-file` **没有上限**。
+> compose 里已设 `max-size: 10m` / `max-file: "3"`；自己起容器的话记得加 `--log-opt max-size=10m`。
 
 控制台与文件是同一份内容，文件的好处是**容器重建/终端滚屏也不会丢现场**。
 

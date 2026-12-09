@@ -11,5 +11,6 @@ fun main() {
         "starting webmc on {}:{} (data={}, cache={}, defaultVersion={})",
         cfg.host, cfg.port, cfg.dataDir, cfg.cacheDir, cfg.defaultVersion ?: "latest",
     )
+    LiveLogging.logStartup()
     embeddedServer(Netty, port = cfg.port, host = cfg.host) { module(cfg) }.start(wait = true)
 }
