@@ -291,31 +291,47 @@
     setTimeout(focusGame, 0);
   }
 
-  function showPlayBar(bar) {
-    if (!bar) return;
-    bar.classList.add('live-show');
+  var playBarEl = null;
+
+  function shellIsFull() {
+    return !!(shell && shell.classList.contains('full'));
+  }
+
+  /** 全屏时顶部工具栏盖住画面：2.5 秒不动鼠标就淡出；小窗时常显。与是否推流无关。 */
+  function showPlayBar() {
+    if (!playBarEl) return;
     clearTimeout(barHideTimer);
+    if (!shellIsFull()) {
+      playBarEl.classList.remove('live-show');
+      return;
+    }
+    playBarEl.classList.add('live-show');
     barHideTimer = setTimeout(function () {
       // 淡出后按钮不可见，焦点必须还给游戏
-      releaseFocusFrom(bar);
-      bar.classList.remove('live-show');
+      releaseFocusFrom(playBarEl);
+      playBarEl.classList.remove('live-show');
     }, 2500);
   }
 
   function attachPlayBarAutoHide() {
-    var bar = document.querySelector('.play-bar');
-    if (!bar) return;
-    document.addEventListener('pointermove', function () {
-      if (!live) return;
-      showPlayBar(bar);
-    }, { passive: true });
-    if (live) showPlayBar(bar);
+    if (playBarEl) return;
+    playBarEl = document.querySelector('.play-bar');
+    if (!playBarEl) return;
+    document.addEventListener('pointermove', function () { showPlayBar(); }, { passive: true });
+    // 进退全屏时 shell 的 class 会变：跟着开始/停止隐藏计时
+    if (shell && typeof MutationObserver === 'function') {
+      new MutationObserver(function () { showPlayBar(); })
+        .observe(shell, { attributes: true, attributeFilter: ['class'] });
+    }
+    showPlayBar();
   }
 
   function focusGame() {
     if (!frame) return;
     try { frame.contentWindow.focus(); } catch (e) { try { frame.focus(); } catch (e2) {} }
   }
+
+  attachPlayBarAutoHide();
 
   // 窗口重新获得焦点（切回标签页/退出全屏动画结束）时，把键盘焦点还给游戏
   window.addEventListener('focus', function () {
@@ -882,6 +898,7 @@
     // 如果它正好是焦点元素，焦点会掉到 body → 游戏收不到键盘。先还给游戏。
     releaseFocusFrom(button);
     attachPlayBarAutoHide();
+    showPlayBar();
     updateFabTitle(encH + 'p', bitrateUsed);
     startButton.disabled = false;
     closeDialog();
@@ -1286,9 +1303,7 @@
     button.classList.remove('live-on');
     if (shell) shell.classList.remove('live-streaming');
     releaseFocusFrom(null);
-    var barEl = document.querySelector('.play-bar');
-    if (barEl) barEl.classList.remove('live-show');
-    clearTimeout(barHideTimer);
+    showPlayBar();
     startButton.disabled = false;
     if (reason) setMessage(reason, false);
     focusGame();
