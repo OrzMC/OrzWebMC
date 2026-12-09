@@ -829,6 +829,7 @@
         + ' · 丢 ' + (live.framesIn ? Math.round((live.dropped || 0) * 100 / live.framesIn) : 0) + '%'
         + ' · 编码队列 ' + queue
         + (live.chunks ? ' · ' + (live.chunkBytes / live.chunks / 1024).toFixed(1) + ' KB/帧' : '')
+        + (live.dupDropped ? ' · 重帧丢 ' + live.dupDropped : '')
         + (live.maxJitterUs > 3000 ? ' · 采集抖动 ' + Math.round(live.maxJitterUs / 1000) + 'ms' : ''));
       lines.push(diagPad('亮度', 8) + '源 ' + (live.srcLum == null ? '?' : live.srcLum)
         + ' · 编码 ' + (live.outLum == null ? '?' : live.outLum) + '（0 = 全黑，画面/亮度都该 > 0）');
@@ -1185,7 +1186,9 @@
       avcC: null,
       asc: null,
       lastKeyTs: -1e9,
+      lastEncodedSlot: -1e9,  // 上一次编码用掉的 1/fps 格子号（同格子的重帧在编码前就丢掉）
       lastVideoTs: -1e9,      // 上一次写进 FLV 的视频时间戳（µs，网格对齐后），保证严格递增
+      dupDropped: 0,          // 采集抖动导致「同格子重复帧」被丢弃的数量
       maxJitterUs: 0,         // 源 PTS 相对网格的最大偏差（诊断用：越大说明采集越抖）
       audioSamples: 0,        // 已编码音频采样数（音频 PTS 由它推导）
       stopReason: null,
@@ -1290,10 +1293,11 @@
        * 吸附只消除亚帧抖动（不改变真实节奏），不会让音画越拉越远。
        */
       var tsUs = videoBase > 0 ? (chunk.timestamp - videoBase) : 0;
+      // 编码前已经做过「同格子去重」，这里只需要对齐到网格（结果严格递增）
       var grid = Math.round(tsUs / frameUs) * frameUs;
-      if (grid <= state.lastVideoTs) grid = state.lastVideoTs + frameUs;
       var jitter = Math.abs(tsUs - grid);
       if (jitter > (state.maxJitterUs || 0)) state.maxJitterUs = jitter;
+      if (grid <= state.lastVideoTs) grid = state.lastVideoTs + 1; // 兜底：绝不允许相同/倒退的时间戳
       state.lastVideoTs = grid;
       var ts = Math.max(0, Math.round(grid / 1000));
       if (!state.videoSeqSent) {
@@ -1499,6 +1503,21 @@
       }
       if (videoBase < 0) videoBase = timestamp;
       var rel = timestamp - videoBase;
+      /**
+       * 帧落格：把源 PTS 吸附到 1/fps 网格，**同一个格子里只保留第一帧**。
+       *
+       * 采集端（canvas.captureStream / 合成器）的 PTS 有抖动（实测 ±38ms > 一帧），
+       * 两帧可能落进同一格子。此时必须**丢掉后一帧**，不能把时间戳往后推一格 ——
+       * 推格子会让视频时间轴跑得比真实时间快（采集 29fps 却按 30 格递增，每分钟多出 ~2 秒），
+       * 音画越拉越远，平台为了追音频会丢视频帧 → 表现为「码率只有一半 + 画面卡顿」。
+       */
+      var slot = Math.round(rel / frameUs);
+      if (slot <= state.lastEncodedSlot) {
+        state.dupDropped = (state.dupDropped || 0) + 1;
+        source.close();
+        return;
+      }
+      state.lastEncodedSlot = slot;
       // rel 单位是微秒：2 000 000 µs = 2 秒一个关键帧（之前写成 2000 变成了 2ms → 每帧都是关键帧，
       // 码率全被关键帧吃掉，平台侧看起来像黑屏/花屏）
       var key = state.lastKeyTs < 0 || rel - state.lastKeyTs >= 2000000;
@@ -1860,6 +1879,7 @@
       videoSeqSent: live.videoSeqSent, audioSeqSent: live.audioSeqSent,
       encode: live.videoConfig ? { codec: live.videoConfig.codec, width: live.videoConfig.width, height: live.videoConfig.height, bitrate: live.videoConfig.bitrate } : null,
       rateMode: live.rateMode, measuredKbps: live.measuredKbps, bitrateUsed: live.bitrateUsed,
+      dupDropped: live.dupDropped, maxJitterUs: live.maxJitterUs,
       framesIn: live.framesIn, dropped: live.dropped, outputFps: live.outputFps,
       metaSent: live.metaSent, avcC: !!live.avcC, noConfig: live.noConfig || 0,
       wsState: live.ws && live.ws.readyState, buffered: live.ws && live.ws.bufferedAmount,
