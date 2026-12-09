@@ -192,6 +192,20 @@ class SessionManager(
 
     fun stats(): List<SessionStats> = sessions.values.map { it.stats() }
 
+    /**
+     * 会话侧的可疑增长点：没有直播时这些计数都应该归零。
+     * 诊断面板会显示出来，配合 `docs/live-streaming.md` §16.7 判断是否泄漏。
+     */
+    fun metrics(): Map<String, Any?> = mapOf(
+        "total" to sessions.size,
+        "active" to activeCount(),
+        "perIpEntries" to perIp.size,
+        "pendingNonces" to nonces.size,
+        "queuedBytes" to sessions.values.sumOf { it.queuedBytes() },
+        "resyncs" to sessions.values.sumOf { it.resyncCount },
+        "reconnectFailures" to sessions.values.sumOf { it.reconnectFailureCount() },
+    )
+
     override fun close() {
         sessions.values.forEach { it.stop("服务停止") }
         sessions.clear()

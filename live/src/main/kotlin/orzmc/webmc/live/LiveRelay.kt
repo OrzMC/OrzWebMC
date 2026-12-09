@@ -38,6 +38,14 @@ class LiveRelay(
 
     private val log = LoggerFactory.getLogger(LiveRelay::class.java)
     private val json = Json { encodeDefaults = true }
+    private val startedAt = System.currentTimeMillis()
+
+    /**
+     * 宿主可选注入的额外指标（例如日志目录大小、磁盘余量）。
+     * 本模块不认识这些概念，但会把结果原样并进 [metrics]，给诊断面板显示。
+     */
+    @Volatile
+    var metricsExtra: (() -> Map<String, Any?>)? = null
 
     val enabled: Boolean get() = config.enabled
 
@@ -80,6 +88,23 @@ class LiveRelay(
         "providers" to catalog.all().map { it.id },
         "sessions" to sessions.stats(),
     )
+
+    /**
+     * 运行时资源指标（诊断面板用）。回答一个问题：**服务是不是在漏资源**。
+     *
+     * - JVM：堆、线程总数、**会话线程数**（会话结束后应归零）、fd、CPU；
+     * - 会话表：总数 / 活跃 / 同 IP 条目 / 待用 nonce（三项都该随会话回收归零）；
+     * - 待发队列、重新对齐次数、重连失败次数（上行/网络是否吃紧）；
+     * - 宿主注入的扩展指标（日志目录大小、磁盘余量）。
+     */
+    fun metrics(): Map<String, Any?> {
+        val out = LinkedHashMap<String, Any?>()
+        out.putAll(RuntimeMetrics.collect(System.currentTimeMillis() - startedAt))
+        out["sessions"] = sessions.metrics()
+        out["enabled"] = enabled
+        metricsExtra?.let { extra -> runCatching { extra() }.getOrNull()?.let { out.putAll(it) } }
+        return out
+    }
 
     fun renderButtonHtml(): String =
         if (!enabled) "" else read("live-button.html")

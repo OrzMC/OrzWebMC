@@ -400,6 +400,12 @@ class LiveSession internal constructor(
     /** 每个目标的重连失败次数：用来指数退避，避免「平台挂了 7 天 → 我们每 15 秒造一个线程/连接」。 */
     private val reconnectFailures = java.util.concurrent.ConcurrentHashMap<Int, Int>()
 
+    /** 诊断面板用：待发字节数。 */
+    fun queuedBytes(): Int = queuedBytes.get()
+
+    /** 诊断面板用：各目标累计重连失败次数之和。 */
+    fun reconnectFailureCount(): Int = reconnectFailures.values.sum()
+
     private fun reconnect(multi: MultiSink, index: Int) {
         val target = targets.getOrNull(index) ?: return
         val provider = providers.getOrElse(index) { providers.first() }

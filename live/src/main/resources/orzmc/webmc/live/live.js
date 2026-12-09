@@ -839,6 +839,7 @@
       lines.push(diagPad('按源应推', 10) + prof.height + 'p  ' + prof.width + '×' + prof.height
         + '  ' + prof.bitrateKbps + ' kbps  （比例 ' + (size.width / size.height).toFixed(2) + ':1）');
     }
+    lines.push(buildServerMetricsText());
     if (eventLog.length) {
       var recent = eventLog.slice(-8).map(function (e) {
         return formatClock(e.t) + ' ' + e.event + (e.detail ? ' ' + e.detail : '');
@@ -849,6 +850,63 @@
     lines.push(diagPad('悬浮条', 10) + (document.getElementById('live-fab') && !document.getElementById('live-fab').hidden
       ? document.getElementById('live-fab-text').textContent : '隐藏'));
     lines.push(diagPad('UA', 10) + (navigator.userAgent || '').slice(0, 120));
+    return lines.join('\n');
+  }
+
+  // 服务端资源指标：只在诊断面板打开时拉，避免长跑时一直打接口。
+  var serverMetrics = null;
+  var serverMetricsAt = 0;
+  var metricsBaseline = null;   // 第一次拿到的线程数，用来判断「是不是在涨」
+  var metricsError = null;
+
+  async function fetchServerMetrics() {
+    if (!diagPanel || diagPanel.hidden) return;
+    try {
+      var m = await api('/live/api/metrics');
+      if (!m || typeof m !== 'object') return;
+      serverMetrics = m;
+      serverMetricsAt = Date.now();
+      if (!metricsBaseline && typeof m.threads === 'number') {
+        metricsBaseline = { threads: m.threads, fds: m.openFds };
+      }
+      metricsError = null;
+    } catch (e) { metricsError = errorText(e); /* 拿不到不影响推流 */ }
+    refreshDiag();
+  }
+  setInterval(fetchServerMetrics, 3000);
+
+  /** 服务端资源那一段：会话结束后这些数应该归零，涨起来就是泄漏。 */
+  function buildServerMetricsText() {
+    if (!serverMetrics) {
+      return diagPad('服务端资源', 12) + (metricsError ? '不可用（' + metricsError + '）' : '拉取中…');
+    }
+    var m = serverMetrics;
+    var s = m.sessions || {};
+    var up = Math.round((m.uptimeMs || 0) / 1000);
+    var lines = [];
+    lines.push(diagPad('服务端资源', 12) + '已运行 ' + formatDuration((m.uptimeMs || 0)));
+    var threadDelta = metricsBaseline && typeof m.threads === 'number'
+      ? '（基线 ' + metricsBaseline.threads + '）' : '';
+    lines.push(diagPad('JVM', 12) + '堆 ' + (m.heapUsedMb == null ? '?' : m.heapUsedMb) + '/'
+      + (m.heapMaxMb == null ? '?' : m.heapMaxMb) + ' MB · 线程 ' + (m.threads == null ? '?' : m.threads)
+      + threadDelta
+      + ' · 会话线程 ' + (m.sessionThreads == null ? '?' : m.sessionThreads)
+      + ' · fd ' + (m.openFds == null ? '—' : m.openFds)
+      + (m.cpuCores == null ? '' : ' · CPU ' + m.cpuCores + ' 核'));
+    lines.push(diagPad('会话表', 12) + '总数 ' + (s.total == null ? '?' : s.total)
+      + ' · 活跃 ' + (s.active == null ? '?' : s.active)
+      + ' · 同IP条目 ' + (s.perIpEntries == null ? '?' : s.perIpEntries)
+      + ' · 待用nonce ' + (s.pendingNonces == null ? '?' : s.pendingNonces)
+      + '（没有直播时都应为 0）');
+    lines.push(diagPad('队列/重连', 12) + '待发 ' + Math.round((s.queuedBytes || 0) / 1024) + ' KB'
+      + ' · 重新对齐 ' + (s.resyncs || 0) + ' 次'
+      + ' · 重连失败 ' + (s.reconnectFailures || 0) + ' 次');
+    if (m.logMb != null) {
+      lines.push(diagPad('日志/磁盘', 12) + (m.logMb) + ' MB / ' + (m.logFiles || 0) + ' 个文件'
+        + (m.diskFreeMb == null ? '' : ' · 剩余 ' + Math.round(m.diskFreeMb / 1024) + ' GB')
+        + '（' + (m.logDir || '?') + '）');
+    }
+    lines.push(diagPad('指标更新', 12) + (serverMetricsAt ? formatClock(serverMetricsAt) : '—'));
     return lines.join('\n');
   }
 

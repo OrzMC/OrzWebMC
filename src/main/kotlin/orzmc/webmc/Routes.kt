@@ -41,6 +41,8 @@ fun Application.module(cfg: Config) {
 
     // 直播是独立可插拔模块：没配 token 就不注册任何路由、不占资源。
     val live = cfg.live?.let { LiveRelay(it) }
+    // 宿主特有的资源指标：日志目录占用 + 磁盘余量（诊断面板会显示）。
+    live?.metricsExtra = { LiveLogging.metrics() }
     live?.install(this)
 
     val registry = VersionRegistry(cfg.dataDir)

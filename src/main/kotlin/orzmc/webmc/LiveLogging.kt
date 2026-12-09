@@ -11,6 +11,9 @@ import java.io.File
  */
 object LiveLogging {
 
+    private fun logDir(env: (String) -> String? = System::getenv): File =
+        File(env("WEBMC_LOG_DIR")?.takeIf { it.isNotBlank() } ?: "logs")
+
     /** 这里的默认值必须与 logback.xml 里各环境变量的 fallback 一致。 */
     fun describe(env: (String) -> String? = System::getenv): String {
         val dir = env("WEBMC_LOG_DIR")?.takeIf { it.isNotBlank() } ?: "logs"
@@ -24,12 +27,29 @@ object LiveLogging {
     fun logStartup() {
         val line = describe()
         val logger = LoggerFactory.getLogger("webmc.logging")
-        val dir = File(System.getenv("WEBMC_LOG_DIR")?.takeIf { it.isNotBlank() } ?: "logs")
-        val free = runCatching { dir.absoluteFile.usableSpace }.getOrNull()
+        val free = runCatching { logDir().absoluteFile.usableSpace }.getOrNull()
         if (free == null) {
             logger.info("{} (dir 尚未创建)", line)
         } else {
             logger.info("{} free={}MB", line, free / (1024 * 1024))
         }
+    }
+
+    /**
+     * 日志目录占用 + 磁盘余量（给直播诊断面板用）。
+     *
+     * 只数目录里的一层文件（轮换后也就十几个），不会因为日志多而变慢。
+     * 这几个数配合 `WEBMC_LOG_TOTAL` 就能判断「日志会不会把盘写满」。
+     */
+    fun metrics(): Map<String, Any?> {
+        val dir = logDir()
+        val files = runCatching { dir.listFiles()?.filter { it.isFile } }.getOrNull() ?: emptyList()
+        val bytes = files.sumOf { runCatching { it.length() }.getOrDefault(0L) }
+        return mapOf(
+            "logDir" to dir.path,
+            "logFiles" to files.size,
+            "logMb" to Math.round(bytes / 1024.0 / 1024.0 * 10) / 10.0,
+            "diskFreeMb" to runCatching { dir.absoluteFile.usableSpace }.getOrNull()?.div(1024 * 1024),
+        )
     }
 }

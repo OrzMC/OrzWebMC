@@ -101,6 +101,30 @@ class LiveRoutesTest {
     }
 
     @Test
+    fun metricsRequireTokenAndReportResourceNumbers() = testApplication {
+        val relay = relay("secret", RecordingSink())
+        application { relay.install(this) }
+
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/live/api/metrics").status)
+
+        val ok = client.get("/live/api/metrics") { header("X-Live-Token", "secret") }
+        assertEquals(HttpStatusCode.OK, ok.status)
+        val body = ok.bodyAsText()
+        // 诊断面板要用的三组数：JVM / 会话表 / 队列
+        assertContains(body, "\"threads\"")
+        assertContains(body, "\"sessionThreads\"")
+        assertContains(body, "\"heapUsedMb\"")
+        assertContains(body, "\"sessions\"")
+        assertContains(body, "\"pendingNonces\"")
+        assertContains(body, "\"perIpEntries\"")
+        assertContains(body, "\"queuedBytes\"")
+        assertContains(body, "\"uptimeMs\"")
+        // JSON 必须能解析（指标是手拼的，别拼坏）
+        val parsed = Json.parseToJsonElement(body).jsonObject
+        assertEquals("0", parsed.getValue("sessionThreads").jsonPrimitive.content)
+    }
+
+    @Test
     fun staticAssetsAreServedWithoutToken() = testApplication {
         val relay = relay("secret", RecordingSink())
         application { relay.install(this) }

@@ -78,6 +78,23 @@ internal fun Route.liveRoutes(relay: LiveRelay) {
             )
         }
 
+        // 运行时资源指标（诊断面板用）：线程/fd/堆/会话表/队列/日志目录。
+        // 只需要令牌，不含任何密钥或推流地址 —— 但也只给持有令牌的人看。
+        get("/api/metrics") {
+            if (!call.requireLiveToken(relay)) return@get
+            val body = buildString {
+                append('{')
+                var first = true
+                relay.metrics().forEach { (k, v) ->
+                    if (!first) append(',')
+                    first = false
+                    append(quoteJson(k)).append(':').append(jsonValue(v))
+                }
+                append('}')
+            }
+            call.respondJson(body)
+        }
+
         post("/api/sessions") {
             if (!call.requireLiveToken(relay)) return@post
             val body = runCatching { json.decodeFromString(CreateSessionBody.serializer(), call.receiveText()) }
@@ -260,6 +277,34 @@ private fun ApplicationCall.clientIp(): String {
 private suspend fun ApplicationCall.respondJson(body: String, status: HttpStatusCode = HttpStatusCode.OK) {
     response.headers.append(HttpHeaders.CacheControl, "no-store")
     respondText(body, ContentType.Application.Json, status)
+}
+
+/** 指标里可能出现的简单值 → JSON 文本（不引序列化器，避免给 Map<String, Any?> 造 DTO）。 */
+private fun jsonValue(v: Any?): String = when (v) {
+    null -> "null"
+    is Number, is Boolean -> v.toString()
+    is Map<*, *> -> v.entries.joinToString(",", "{", "}") { (k, value) ->
+        quoteJson(k.toString()) + ":" + jsonValue(value)
+    }
+    else -> quoteJson(v.toString())
+}
+
+private fun quoteJson(s: String): String {
+    val sb = StringBuilder(s.length + 2)
+    sb.append('"')
+    for (c in s) {
+        when {
+            c == '"' -> sb.append("\\\"")
+            c == '\\' -> sb.append("\\\\")
+            c == '\n' -> sb.append("\\n")
+            c == '\r' -> sb.append("\\r")
+            c == '\t' -> sb.append("\\t")
+            c < ' ' -> sb.append(String.format("\\u%04x", c.code))
+            else -> sb.append(c)
+        }
+    }
+    sb.append('"')
+    return sb.toString()
 }
 
 /** 每个会话最多记录多少条客户端事件（防止刷日志）。 */

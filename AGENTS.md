@@ -81,6 +81,8 @@
   （历史坑：`connectAndPublish` 抛异常时不 close socket → 重连一夜就漏几千个 fd。）
 - 日志/缓存写入磁盘必须有上限（滚动 + 总量 cap）。
 - 改动上述任何一处上界，必须同时更新 §16.7 的表。
+- 新增「会累积」的状态时，顺手把它的计数加进 `SessionManager.metrics()` / `RuntimeMetrics`，
+  这样诊断面板（`GET /live/api/metrics`）就能看见 —— 看不见的东西一定会漏。
 
 ## 3. 自测清单（改完必跑）
 
