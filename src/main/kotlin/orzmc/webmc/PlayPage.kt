@@ -174,8 +174,11 @@ internal object PlayPage {
                 focusGame();
               }
               // 用户按 F11 等方式自行退出全屏时也要解锁 Esc
+              // 同时把键盘焦点还给游戏：进/退全屏会让焦点落到外层文档，游戏收不到按键
               document.addEventListener('fullscreenchange',function(){
                 if(!document.fullscreenElement){ unlockEsc(); }
+                if(document.activeElement&&document.activeElement.blur){ try{document.activeElement.blur();}catch(e){} }
+                setTimeout(focusGame,0);
               });
               window.__webmcPlay={
                 setFull:setFull,

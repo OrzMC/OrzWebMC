@@ -284,11 +284,22 @@
      这是「播放壳」的工具栏（刷新/小窗/直播），不是我们的直播悬浮条。 */
   var barHideTimer = 0;
 
+  function releaseFocusFrom(el) {
+    if (el && el.contains && el.contains(document.activeElement) && document.activeElement.blur) {
+      try { document.activeElement.blur(); } catch (e) { }
+    }
+    setTimeout(focusGame, 0);
+  }
+
   function showPlayBar(bar) {
     if (!bar) return;
     bar.classList.add('live-show');
     clearTimeout(barHideTimer);
-    barHideTimer = setTimeout(function () { bar.classList.remove('live-show'); }, 2500);
+    barHideTimer = setTimeout(function () {
+      // 淡出后按钮不可见，焦点必须还给游戏
+      releaseFocusFrom(bar);
+      bar.classList.remove('live-show');
+    }, 2500);
   }
 
   function attachPlayBarAutoHide() {
@@ -305,6 +316,11 @@
     if (!frame) return;
     try { frame.contentWindow.focus(); } catch (e) { try { frame.focus(); } catch (e2) {} }
   }
+
+  // 窗口重新获得焦点（切回标签页/退出全屏动画结束）时，把键盘焦点还给游戏
+  window.addEventListener('focus', function () {
+    if (live) setTimeout(focusGame, 0);
+  });
 
   document.addEventListener('fullscreenchange', function () {
     // 进/退全屏会改变焦点归属，键盘会落到外层文档上 → 游戏收不到按键
@@ -655,13 +671,6 @@
    * 整页全屏（等价 F11）。必须在用户点击的手势里同步调用，否则浏览器会拒绝。
    * 顺手把播放壳切到 .full，否则全屏了壳还是 1180×820、游戏画面不会变大。
    */
-  /** 当前是否「整页全屏」（宿主加了 .full 或浏览器真的在全屏）。 */
-  function pageIsFull() {
-    if (document.fullscreenElement) return true;
-    var host = window.__webmcPlay;
-    return !!(host && host.isFull && host.isFull());
-  }
-
   function requestPageFullscreen(silent) {
     if (document.fullscreenElement) return;
     var host = window.__webmcPlay;
@@ -869,6 +878,9 @@
     fabText.textContent = '正在连接…';
     button.classList.add('live-on');
     if (shell) shell.classList.add('live-streaming');
+    // 顶部工具栏的「直播」按钮这时会被 display:none 收起来，
+    // 如果它正好是焦点元素，焦点会掉到 body → 游戏收不到键盘。先还给游戏。
+    releaseFocusFrom(button);
     attachPlayBarAutoHide();
     updateFabTitle(encH + 'p', bitrateUsed);
     startButton.disabled = false;
@@ -1225,12 +1237,6 @@
       if (live.state !== 'live') setTimeout(focusGame, 0);
       live.state = 'live';
       fabText.textContent = (live.encodeTag ? live.encodeTag + ' · ' : '') + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps';
-      if (fabAction) {
-        // Esc 被 Keyboard Lock 交给游戏后，全屏里没有别的出口，
-        // 所以这个按钮常显：没全屏显示「全屏」，已全屏显示「小窗」。
-        fabAction.hidden = false;
-        fabAction.textContent = pageIsFull() ? '小窗' : '全屏';
-      }
       updateFabTitle(live.encodeTag, stats.kbps);
       setMessage('推流中：' + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps');
     } else if (stats.state === 'failed') {
@@ -1279,6 +1285,7 @@
     fab.hidden = true;
     button.classList.remove('live-on');
     if (shell) shell.classList.remove('live-streaming');
+    releaseFocusFrom(null);
     var barEl = document.querySelector('.play-bar');
     if (barEl) barEl.classList.remove('live-show');
     clearTimeout(barHideTimer);
@@ -1333,20 +1340,6 @@
   document.getElementById('live-fab-stop').addEventListener('click', function () { stop('已停止直播'); });
   // 悬浮条只有「全屏」+「停止」。为什么全屏要用户自己点：
   // 屏幕共享的授权弹框会让浏览器退出全屏，而全屏请求只能落在用户点击手势里。
-  var fabAction = document.getElementById('live-fab-action');
-  if (fabAction) {
-    fabAction.addEventListener('click', function () {
-      if (!live) { ensureDialogOpen(); return; }
-      var host = window.__webmcPlay;
-      if (pageIsFull()) {
-        if (host && host.setFull) host.setFull(false);
-        else if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () { });
-      } else {
-        requestPageFullscreen();
-      }
-      focusGame();
-    });
-  }
   dialog.addEventListener('cancel', function (event) { event.preventDefault(); closeDialog(); });
   window.addEventListener('beforeunload', function (event) {
     if (!live) return;

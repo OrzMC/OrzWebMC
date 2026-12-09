@@ -77,3 +77,6 @@
        小窗状态下工具栏在画面上方、不遮挡游戏，保持常显。 ---- */
 .play-shell.full.live-streaming .play-bar{opacity:0;pointer-events:none;transition:opacity .35s ease}
 .play-shell.full.live-streaming .play-bar.live-show{opacity:1;pointer-events:auto}
+
+/* ---- 推流中：顶部工具栏的「直播」按钮收起来（开播/停播都走右上角悬浮条） ---- */
+.play-shell.live-streaming .play-bar .bar-button.live{display:none}
