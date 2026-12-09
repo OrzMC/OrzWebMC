@@ -206,6 +206,13 @@
     return Math.min(rec, max);
   }
 
+  /**
+   * 关键帧间隔（微秒）。默认 4 秒，宿主可用 `cfg.keyframeIntervalMs` 覆盖。
+   * 太短（<2s）会把码率烧在关键帧上（实测关键帧是平均帧的 20 倍）；
+   * 太长（>6s）观众加入 / 丢包恢复要等更久。
+   */
+  var KEYFRAME_INTERVAL_US = Math.max(1000, Number(cfg.keyframeIntervalMs) || 4000) * 1000;
+
   /** 平台官方建议区间（kbps）：YouTube Live 编码器设置表；B 站 1080p 建议 4000–6000。 */
   var BITRATE_RANGES = {
     youtube: {
@@ -830,7 +837,8 @@
         + ' · 编码队列 ' + queue
         + (live.chunks ? ' · ' + (live.chunkBytes / live.chunks / 1024).toFixed(1) + ' KB/帧' : '')
         + (live.keyChunks
-          ? ' · 关键帧 ' + live.keyChunks + ' 个/' + Math.round((live.maxChunk || 0) / 1024) + ' KB 最大'
+          ? ' · 关键帧 ' + live.keyChunks + ' 个（间隔 ' + Math.round(KEYFRAME_INTERVAL_US / 1000) + 's）/'
+            + Math.round((live.maxChunk || 0) / 1024) + ' KB 最大'
             + '（均值 ' + Math.round((live.chunkBytes / live.chunks) / 1024 * 10) / 10 + ' KB，比值 '
             + ((live.maxChunk || 0) / ((live.chunkBytes / live.chunks) || 1)).toFixed(0) + '×）'
           : '')
@@ -843,7 +851,7 @@
         + ' · WS ' + (live.ws ? Math.round(live.ws.bufferedAmount / 1024) : '?') + ' KB'
         + ' · 连接 ' + wsStateText(live.ws));
       // 只有真的不一致时提示（否则这行是纯噪音：按源应推恒等于实编码）
-      if (size) {
+      if (size && !forceOutputHeight) {   // 自动降档是刻意行为，不算「不一致」
         var prof = autoProfile(size.width, size.height, limitsFor(selectedProviders()));
         if (prof.width !== live.videoConfig.width || prof.height !== live.videoConfig.height) {
           lines.push(diagPad('⚠ 按源', 8) + '应推 ' + prof.width + '×' + prof.height
@@ -1531,7 +1539,11 @@
       state.lastEncodedSlot = slot;
       // rel 单位是微秒：2 000 000 µs = 2 秒一个关键帧（之前写成 2000 变成了 2ms → 每帧都是关键帧，
       // 码率全被关键帧吃掉，平台侧看起来像黑屏/花屏）
-      var key = state.lastKeyTs < 0 || rel - state.lastKeyTs >= 2000000;
+      // 关键帧间隔：2s → 4s。
+      // 实测（720p / 目标 2500 kbps）：关键帧 158 KB、平均帧 7.9 KB，**关键帧是平均帧的 20 倍**，
+      // 2 秒一个就等于把约 1/3 的码率烧在关键帧上 —— 既浪费又制造突发（弱缓冲的 X 每 2 秒卡一下）。
+      // 拉到 4 秒后关键帧开销减半、突发间隔翻倍；代价是观众加入/丢包恢复最多多等 4 秒。
+      var key = state.lastKeyTs < 0 || rel - state.lastKeyTs >= KEYFRAME_INTERVAL_US;
       if (key) state.lastKeyTs = rel;
       var target = source;
       try {
