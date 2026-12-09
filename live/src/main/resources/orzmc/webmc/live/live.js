@@ -1259,6 +1259,22 @@
     };
 
     live.timer = setInterval(flush, 60);
+    // 每 60 秒把编码侧统计报给服务端（落日志）：长跑后能回看趋势，而不是只看到「断了」。
+    live.statsTimer = setInterval(function () {
+      if (!live || live.state !== 'live' || !live.ws || live.ws.readyState !== 1) return;
+      try {
+        live.ws.send(JSON.stringify({
+          type: 'stats',
+          framesIn: live.framesIn || 0,
+          framesOut: live.videoOutputs || 0,
+          dropped: (live.dropped || 0) + (live.overFpsDropped || 0),
+          kbps: live.measuredKbps || 0,
+          keyframes: live.keyChunks || 0,
+          jitterMs: Math.round((live.maxJitterUs || 0) / 1000),
+          tsNudged: live.tsNudged || 0
+        }));
+      } catch (e) { /* 忽略 */ }
+    }, 60000);
     fab.hidden = false;
     fabText.textContent = '正在连接…';
     button.classList.add('live-on');
@@ -1776,6 +1792,7 @@
     state.detaching = true;
     clearInterval(state.timer);
     if (state.tickTimer) { clearInterval(state.tickTimer); state.tickTimer = 0; }
+    if (state.statsTimer) { clearInterval(state.statsTimer); state.statsTimer = 0; }
     if (state.pumpTimeout) clearTimeout(state.pumpTimeout);
     state.encoders.forEach(function (encoder) {
       try { encoder.flush(); } catch (e) { /* ignore */ }

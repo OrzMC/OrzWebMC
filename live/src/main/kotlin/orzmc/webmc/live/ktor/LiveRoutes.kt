@@ -21,6 +21,9 @@ import io.ktor.websocket.readText
 import io.ktor.websocket.send
 import io.ktor.util.pipeline.PipelineContext
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -207,6 +210,18 @@ internal fun Route.liveRoutes(relay: LiveRelay) {
                         is Frame.Binary -> session.feed(frame.data)
                         is Frame.Text -> {
                             val text = frame.readText()
+                            if (text.contains("\"stats\"")) {
+                                // 前端每 60 秒报一次编码侧统计：长跑后能回看「什么时候开始变差」，
+                                // 而不是只有断开时的一句原因。
+                                val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+                                fun f(key: String) = obj?.get(key)?.jsonPrimitive?.contentOrNull ?: "-"
+                                log.info(
+                                    "live client stats: id={} in={} out={} dropped={} kbps={} keyframes={} jitter={}ms tsNudged={}",
+                                    session.id, f("framesIn"), f("framesOut"), f("dropped"),
+                                    f("kbps"), f("keyframes"), f("jitterMs"), f("tsNudged"),
+                                )
+                                continue
+                            }
                             if (text.contains("\"log\"")) {
                                 // 浏览器把「切到后台 / 断线 / 重连第几次 / 编码器错误」这类事件报上来，
                                 // 落到服务端日志里 —— 否则推流断了一夜，事后完全没有现场。
@@ -318,8 +333,11 @@ private fun quoteJson(s: String): String {
 private const val MAX_CLIENT_EVENTS = 200
 
 /** 从简单 JSON 文本里取字符串字段（客户端事件上报用；取不到返回 null）。 */
+private val JSON_FIELD = Regex(""""([A-Za-z_]+)"\s*:\s*("(?:[^"\\]|\\.)*"|[^,}\s]+)"""")
+
 private fun jsonField(text: String, key: String): String? =
-    Regex("\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(text)?.groupValues?.get(1)
+    JSON_FIELD.findAll(text).firstOrNull { it.groupValues[1] == key }
+        ?.groupValues?.get(2)?.trim()?.trim('"')
 
 private fun StreamProvider.toDto() = ProviderDto(
     id = id,
