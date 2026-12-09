@@ -79,3 +79,5 @@
 .live-diag-head button:hover{background:#242a3a;color:#fff}
 .live-diag pre{margin:0;padding:9px 11px 11px;font:11px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;color:#cfd6e4;white-space:pre-wrap;word-break:break-word;max-height:60vh;overflow:auto}
 .live-diag .k{color:#8b93a5}
+
+.live-foot .live-grow-left{margin-right:auto}

@@ -133,7 +133,7 @@
     for (var i = 0; i < cfg.providers.length; i++) {
       if (cfg.providers[i].id === id) return cfg.providers[i];
     }
-    return null;
+    return fallback;
   }
 
   /** 多平台同播时取各平台上限的交集（B 站 30fps、YouTube 60fps → 30）。 */
@@ -433,6 +433,7 @@
     if (height > 720) sizes.push([Math.round(width * 720 / height / 2) * 2, 720]);
     if (height > 480) sizes.push([Math.round(width * 480 / height / 2) * 2, 480]);
 
+    var fallback = null;
     for (var s = 0; s < sizes.length; s++) {
       var w = Math.max(2, sizes[s][0]);
       var h = Math.max(2, sizes[s][1]);
@@ -453,9 +454,14 @@
           };
           try {
             var support = await VideoEncoder.isConfigSupported(config);
-            if (support && support.supported) {
-              return { config: config, width: w, height: h, downgraded: h < height };
-            }
+            if (!support || !support.supported) continue;
+            var hw = support.hardwareAcceleration
+              || (support.config && support.config.hardwareAcceleration)
+              || modes[m];
+            var candidate = { config: config, width: w, height: h, downgraded: h < height, hw: hw };
+            // 真·硬件编码直接返回；软编只记下来当兜底，继续找硬件（软编 1080p 通常跟不上）
+            if (hw === 'prefer-hardware') return candidate;
+            if (!fallback) fallback = candidate;
           } catch (e) { /* 换下一个 codec / 软编 / 分辨率 */ }
         }
       }
@@ -568,6 +574,24 @@
     } else {
       lines.push(diagPad('实编码', 10) + '—（未开播）');
     }
+    if (live) {
+      var enc = live.videoEncoder;
+      lines.push(diagPad('视频链路', 10) + '入帧 ' + (live.framesIn || 0)
+        + ' · 出片 ' + (live.videoOutputs || 0)
+        + ' · 丢帧 ' + (live.dropped || 0)
+        + ' · 编码队列 ' + (enc && enc.encodeQueueSize != null ? enc.encodeQueueSize : '?'));
+      lines.push(diagPad('上行', 10) + '已发 ' + Math.round((live.bytes || 0) / 1024) + ' KB'
+        + ' · 待发 ' + Math.round((live.pendingBytes || 0) / 1024) + ' KB'
+        + ' · WS 缓冲 ' + (live.ws ? Math.round(live.ws.bufferedAmount / 1024) : '?') + ' KB'
+        + ' · 状态 ' + (live.ws ? live.ws.readyState : '?'));
+      lines.push(diagPad('编码器', 10) + (live.videoConfig ? live.videoConfig.codec : '?')
+        + ' · ' + (live.hw || '?')
+        + ' · 出片 ' + (live.outputFps || 0) + '/s'
+        + ' · 缩放画布 ' + (live.scaled ? '是' : '否')
+        + (live.encoderBacklog ? ' · 编码排队丢弃 ' + live.encoderBacklog : ''));
+      lines.push(diagPad('码率', 10) + '目标 ' + (live.bitrateUsed || 0) + ' kbps'
+        + (live.auto ? '（区间 ' + live.auto.minKbps + '–' + live.auto.maxKbps + '）' : ''));
+    }
     if (size) {
       var p = limitsFor(selectedProviders());
       var prof = autoProfile(size.width, size.height, p);
@@ -592,6 +616,10 @@
   }
 
   if (diagClose) diagClose.addEventListener('click', function () { diagPanel.hidden = true; });
+  ['live-fab-diag', 'live-diag-open'].forEach(function (id) {
+    var b = document.getElementById(id);
+    if (b) b.addEventListener('click', function () { toggleDiag(); focusGame(); });
+  });
   if (diagCopy) {
     diagCopy.addEventListener('click', function () {
       var text = buildDiagText();
@@ -748,6 +776,16 @@
       throw new Error('该浏览器无法编码 H.264（WebCodecs 全部分辨率均不支持）：请升级 Chrome/Edge；'
         + 'Windows N 版需先安装「媒体功能包」');
     }
+    if (picked.hw !== 'prefer-hardware' && picked.height > 720) {
+      var lowW = Math.round(picked.width * 720 / picked.height / 2) * 2;
+      var low = await pickVideo(lowW, 720, auto.fps, 2500);
+      if (low) {
+        console.warn('[webmc-live] 1080p 只能用软件编码（' + picked.hw + '），改用 720p 保证流畅');
+        setMessage('浏览器没有 1080p 硬件编码器，已改用 720p（软编 1080p 会掉帧卡成幻灯片）。', true);
+        picked = low;
+      }
+    }
+
     var videoConfig = picked.config;
     encW = picked.width;
     encH = picked.height;
@@ -771,6 +809,12 @@
       audioConfig: audioConfig,
       encodeTag: encH + 'p',
       bitrateUsed: bitrateUsed,
+      hw: picked.hw || '?',
+      scaled: false,
+      framesIn: 0,
+      videoOutputs: 0,
+      lastOutputAt: 0,
+      outputFps: 0,
       auto: { minKbps: auto.minKbps, maxKbps: auto.maxKbps, targetKbps: auto.bitrateKbps, fps: auto.fps },
       lastReconfigureAt: 0,
       startedAt: Date.now(),
@@ -838,6 +882,14 @@
     /* ---- 视频编码器 ---- */
     function onVideoOutput(chunk, meta) {
       state.videoOutputs = (state.videoOutputs || 0) + 1;
+      var nowTs = Date.now();
+      if (!state.outputWindowAt) { state.outputWindowAt = nowTs; state.outputWindowCount = 0; }
+      state.outputWindowCount++;
+      if (nowTs - state.outputWindowAt >= 1000) {
+        state.outputFps = Math.round(state.outputWindowCount * 1000 / (nowTs - state.outputWindowAt));
+        state.outputWindowAt = nowTs;
+        state.outputWindowCount = 0;
+      }
       if (meta && meta.decoderConfig) {
         state.decoderConfig = meta.decoderConfig;
         if (meta.decoderConfig.description) state.avcC = uint8(meta.decoderConfig.description);
@@ -998,9 +1050,18 @@
     }
 
     function encodeFrame(source, timestamp) {
+      state.framesIn = (state.framesIn || 0) + 1;
       if (live !== state) { source.close(); return; }
       if (state.pendingBytes > 2 * 1024 * 1024) { // 上行跟不上，丢帧（不动关键帧节奏）
         state.dropped++;
+        source.close();
+        return;
+      }
+      // 编码器跟不上（队列堆积）时主动丢帧：否则延迟会一路涨，平台侧看起来像卡死
+      var enc0 = state.videoEncoder;
+      if (enc0 && enc0.encodeQueueSize > 4) {
+        state.dropped++;
+        state.encoderBacklog = (state.encoderBacklog || 0) + 1;
         source.close();
         return;
       }
@@ -1011,6 +1072,7 @@
       var target = source;
       try {
         var needCanvas = source.width !== width || source.height !== height;
+        state.scaled = needCanvas;
         if (needCanvas) {
           if (!state.canvas) {
             state.canvas = new OffscreenCanvas(width, height);

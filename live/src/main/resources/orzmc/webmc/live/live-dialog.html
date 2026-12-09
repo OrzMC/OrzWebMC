@@ -36,6 +36,7 @@
       <p id="live-message" class="live-message" role="status" aria-live="polite"></p>
     </div>
     <footer class="live-foot">
+      <button type="button" id="live-diag-open" class="bar-button live-grow-left">诊断</button>
       <button type="button" id="live-cancel" class="bar-button">取消</button>
       <button type="submit" id="live-start" class="bar-button primary">开始直播</button>
     </footer>
@@ -52,6 +53,7 @@
 <div id="live-fab" class="live-fab" hidden>
   <span class="live-dot" aria-hidden="true"></span>
   <span id="live-fab-text">直播中</span>
+  <button type="button" id="live-fab-diag" title="打开诊断信息（也可按 Ctrl+Alt+D）">诊断</button>
   <button type="button" id="live-fab-action" hidden>全屏</button>
   <button type="button" id="live-fab-stop">停止</button>
 </div>
