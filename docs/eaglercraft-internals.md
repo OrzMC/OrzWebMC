@@ -268,9 +268,9 @@ Eagler 握手到 REQUEST_LOGIN
 
 | 扩展 | 通道/载体 | 不实现的后果 |
 |---|---|---|
-| 皮肤/披风 | `EAG|Skins-1.8` 等 + profile data | 玩家看到默认皮肤 |
-| 语音 | `EAG|Voice-...`（WebRTC 信令，服务端做 SFU/转发） | 无语音（不影响玩） |
-| 通知/暂停菜单/WebView | `EAG|...` 能力包 | 无这些 UI 功能 |
+| 皮肤/披风 | `EAG\|Skins-1.8` 等 + profile data | 玩家看到默认皮肤 |
+| 语音 | `EAG\|Voice-...`（WebRTC 信令，服务端做 SFU/转发） | 无语音（不影响玩） |
+| 通知/暂停菜单/WebView | `EAG\|...` 能力包 | 无这些 UI 功能 |
 | 客户端更新/证书 | `update_cert_v1` / 更新证书包 | 不做自更新校验 |
 | 真实 IP | `EAGLER_IP` 能力 | 后端只看到网关 IP（可用 PROXY 协议补） |
 

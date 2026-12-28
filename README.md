@@ -172,8 +172,8 @@ data/versions/
 ## 6. 文档
 
 | 文档 | 内容 |
-| [`docs/branding.md`](docs/branding.md) | 项目图标与 Web / favicon 资源维护 |
 |---|---|
+| [`docs/branding.md`](docs/branding.md) | 项目图标与 Web / favicon 资源维护 |
 | [`docs/client-hosting-service.md`](docs/client-hosting-service.md) | **本服务**：接口/配置/部署/外嵌/集成/测试 |
 | [`docs/live-streaming.md`](docs/live-streaming.md) | **直播推流**：链路、平台配置、能力矩阵、配置、安全、验收 |
 | [`live/README.md`](live/README.md) | 直播组件（`:live`）自身说明与独立复用示例 |
