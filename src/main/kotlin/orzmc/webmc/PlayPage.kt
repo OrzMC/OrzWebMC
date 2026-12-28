@@ -36,13 +36,13 @@ internal object PlayPage {
             <style>
               :root{color-scheme:dark;--bg:#05060a;--line:#2a2e3a;--text:#f4f4f5;--muted:#9ca3af;--accent:#8b5cf6;--accent-soft:#c4b5fd;--pad:clamp(10px,2vw,22px)}
               *{box-sizing:border-box}
-              html,body{height:100%;margin:0;background:var(--bg);color:var(--text);overflow:hidden}
+              html,body{height:100%;margin:0;background:var(--bg);color:var(--text);overflow:hidden;-webkit-text-size-adjust:100%}
               body{font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans SC",sans-serif}
-              .play-root{display:flex;align-items:center;justify-content:center;height:100%;padding:var(--pad)}
-              .play-shell{display:flex;flex-direction:column;gap:10px;width:100%;max-width:1180px;height:calc(100vh - var(--pad) * 2);max-height:820px;transition:max-width .2s ease,height .2s ease}
-              .play-shell.full{position:fixed;inset:0;z-index:1;width:100vw;max-width:none;height:100vh;max-height:none;gap:0;background:#000}
+              .play-root{display:flex;align-items:center;justify-content:center;height:100%;height:100dvh;padding:max(var(--pad),env(safe-area-inset-top)) max(var(--pad),env(safe-area-inset-right)) max(var(--pad),env(safe-area-inset-bottom)) max(var(--pad),env(safe-area-inset-left))}
+              .play-shell{display:flex;flex-direction:column;gap:10px;width:100%;max-width:1180px;height:100%;max-height:820px;transition:max-width .2s ease,height .2s ease}
+              .play-shell.full{position:fixed;inset:0;z-index:1;width:100vw;max-width:none;height:100vh;height:100dvh;max-height:none;gap:0;background:#000}
               .play-bar{display:flex;align-items:center;gap:8px;flex:0 0 auto;min-height:46px;padding:4px 8px 4px 5px;border:1px solid var(--line);border-radius:12px;background:rgba(17,19,26,.9);backdrop-filter:blur(12px)}
-              .play-shell.full .play-bar{position:absolute;top:10px;left:50%;z-index:20;width:min(780px,calc(100% - 20px));transform:translateX(-50%);box-shadow:0 12px 40px rgba(0,0,0,.45);background:rgba(12,14,20,.88)}
+              .play-shell.full .play-bar{position:absolute;top:max(10px,env(safe-area-inset-top));left:50%;z-index:20;width:min(780px,calc(100% - 20px));transform:translateX(-50%);box-shadow:0 12px 40px rgba(0,0,0,.45);background:rgba(12,14,20,.88)}
               .back{display:grid;place-items:center;width:34px;height:34px;flex:0 0 auto;border-radius:9px;color:var(--muted);text-decoration:none;line-height:1}
               .back:hover{background:#232735;color:var(--text)}
               .icon{width:16px;height:16px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -52,7 +52,7 @@ internal object PlayPage {
               .titles strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:650}
               .titles span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:11px}
               .actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}
-              .bar-button{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:32px;padding:0 11px;border:1px solid #343949;border-radius:8px;background:#171a24;color:#d7dae2;font:inherit;font-size:12px;font-weight:650;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+              .bar-button{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:32px;padding:0 11px;border:1px solid #343949;border-radius:8px;background:#171a24;color:#d7dae2;font:inherit;font-size:12px;font-weight:650;cursor:pointer;transition:background .15s,border-color .15s,color .15s;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
               .bar-button .icon{width:14px;height:14px}
               .bar-button:hover{border-color:#4c3a76;background:#232735;color:#fff}
               .bar-button.primary{border-color:#5b3b9a;background:#2b1c4a;color:#ddd0ff}
@@ -81,9 +81,23 @@ internal object PlayPage {
               .share-sep{height:1px;margin:5px 6px;background:rgba(255,255,255,.1)}
               .share-sep[hidden]{display:none}
               @keyframes share-pop{from{opacity:0;transform:translateY(-4px) scale(.98)}to{opacity:1;transform:none}}
-              .toast{position:fixed;left:50%;bottom:24px;z-index:80;max-width:calc(100vw - 32px);padding:9px 14px;border:1px solid #343949;border-radius:10px;background:rgba(17,19,26,.96);color:#e5e7eb;font-size:12px;font-weight:600;box-shadow:0 12px 32px rgba(0,0,0,.45);opacity:0;visibility:hidden;transform:translate(-50%,12px);transition:opacity .2s ease,transform .2s ease,visibility .2s ease;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+              .toast{position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));z-index:80;max-width:calc(100vw - 32px);padding:9px 14px;border:1px solid #343949;border-radius:10px;background:rgba(17,19,26,.96);color:#e5e7eb;font-size:12px;font-weight:600;box-shadow:0 12px 32px rgba(0,0,0,.45);opacity:0;visibility:hidden;transform:translate(-50%,12px);transition:opacity .2s ease,transform .2s ease,visibility .2s ease;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
               .toast.show{opacity:1;visibility:visible;transform:translate(-50%,0)}
-              @media (max-width:640px){.play-bar{min-height:44px}.brand-icon{width:24px;height:24px}.bar-button{padding:0 9px}.titles span{display:none}.play-shell{height:calc(100vh - var(--pad) * 2)}}
+              @media (max-width:640px){
+                .play-bar{gap:6px;min-height:48px;padding:4px 6px 4px 4px}
+                .brand-icon{display:none}
+                .titles{padding:0}
+                .titles span{display:none}
+                .titles strong{font-size:12px}
+                .back{width:38px;height:38px}
+                .actions{gap:4px}
+                .actions .bar-button{width:38px;height:38px;padding:0;font-size:0}
+                .actions .bar-button span{display:none}
+                .actions .bar-button .icon{width:17px;height:17px}
+                .stage{border-radius:12px}
+                .share-popover{width:min(230px,calc(100vw - 16px));min-width:0}
+                .share-item{height:42px;font-size:14px}
+              }
             </style>${live.styles}</head><body>
             <div class="play-root">
               <div id="shell" class="$shellClass">
@@ -95,8 +109,8 @@ internal object PlayPage {
                     <span>${esc(serverLabel)}</span>
                   </div>
                   <div class="actions">
-                    <button id="reload" class="bar-button" type="button" title="重新加载客户端">刷新</button>
-                    <button id="size" class="bar-button primary" type="button" aria-pressed="$full">$sizeLabel</button>${live.button}
+                    <button id="reload" class="bar-button" type="button" title="重新加载客户端"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span>刷新</span></button>
+                    <button id="size" class="bar-button primary" type="button" aria-pressed="$full" title="切换全屏/小窗"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg><span id="size-label">$sizeLabel</span></button>${live.button}
                     <button id="share" class="bar-button" type="button" title="分享" aria-haspopup="menu" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg><span>分享</span></button>
                   </div>
                 </header>
@@ -132,6 +146,7 @@ internal object PlayPage {
               var loading=document.getElementById('loading');
               var elapsed=document.getElementById('elapsed');
               var sizeButton=document.getElementById('size');
+              var sizeLabel=document.getElementById('size-label');
               var reloadButton=document.getElementById('reload');
               var shareButton=document.getElementById('share');
               var sharePopover=document.getElementById('share-popover');
@@ -222,7 +237,7 @@ internal object PlayPage {
               function setFull(full){
                 full=!!full;
                 shell.classList.toggle('full',full);
-                sizeButton.textContent=full?'小窗':'全屏';
+                if(sizeLabel)sizeLabel.textContent=full?'小窗':'全屏';
                 sizeButton.setAttribute('aria-pressed',String(full));
                 // 用 documentElement 而不是 shell：直播间悬浮条在 shell 外面，
                 // 只让 shell 进全屏会把它们藏掉。整页全屏 = 相当于按 F11，视口高度才到 1080。
@@ -253,7 +268,7 @@ internal object PlayPage {
                   // 这里把页面的 .full 与按钮文案同步回来，否则会一直显示「小窗」。
                   if(shell.classList.contains('full')){
                     shell.classList.remove('full');
-                    sizeButton.textContent='全屏';
+                    if(sizeLabel)sizeLabel.textContent='全屏';
                     sizeButton.setAttribute('aria-pressed','false');
                   }
                 }

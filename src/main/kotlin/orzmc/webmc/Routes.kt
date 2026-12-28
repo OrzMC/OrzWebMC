@@ -89,7 +89,7 @@ fun Application.module(cfg: Config) {
                 <style>
                   :root{color-scheme:dark;--bg:#090a0e;--panel:#11131a;--line:#272b38;--text:#f4f4f5;--muted:#9ca3af;--accent:#8b5cf6;--accent-2:#6d28d9;--accent-soft:#c4b5fd}
                   *{box-sizing:border-box}
-                  html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text)}
+                  html,body{margin:0;min-height:100%;min-height:100dvh;background:var(--bg);color:var(--text);-webkit-text-size-adjust:100%}
                   body{font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans SC",sans-serif;background:radial-gradient(900px 520px at 18% -12%,rgba(109,40,217,.24),transparent 62%),radial-gradient(720px 420px at 102% -6%,rgba(59,130,246,.10),transparent 58%),var(--bg)}
                   a{color:var(--accent-soft);text-decoration:none}
                   .icon{width:16px;height:16px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -132,7 +132,25 @@ fun Application.module(cfg: Config) {
                   .footer-label{color:#5f6778;font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
                   .footer a{color:#9aa2b2;transition:color .15s}
                   .footer a:hover{color:var(--accent-soft)}
-                  @media (max-width:640px){.landing{padding:38px 18px 32px}.lead{white-space:normal}.entry{align-items:stretch}.field.version{flex-basis:100%}.enter{width:100%}}
+                  @media (max-width:640px){
+                    .landing{padding:max(28px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(28px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+                    .hero{margin-bottom:20px}
+                    .eyebrow{font-size:11px}
+                    .eyebrow img{width:34px;height:34px}
+                    h1{font-size:clamp(30px,9vw,44px);margin:12px 0 10px}
+                    .lead{white-space:normal;font-size:14px}
+                    .panel{margin-top:20px;padding:14px;border-radius:16px}
+                    input,select{height:50px;font-size:16px}
+                    .combo-toggle{top:4px;width:42px;height:42px}
+                    .combo-menu{max-height:min(240px,45vh);max-height:min(240px,45dvh)}
+                    .combo-option{padding:11px 10px;font-size:15px}
+                    .enter{height:50px;font-size:15px}
+                    .entry{align-items:stretch}
+                    .field.version{flex-basis:100%}
+                    .enter{width:100%}
+                    .hint{margin-top:10px}
+                    .footer{margin-top:22px;gap:12px;padding-top:12px}
+                  }
                 </style></head><body>
                 <main class="landing">
                   <header class="hero">
@@ -332,14 +350,14 @@ fun Application.module(cfg: Config) {
             }
             val html = """
                 <!doctype html><html lang="zh-CN"><head>
-                <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+                <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
                 <meta name="color-scheme" content="dark">
                 <title>${esc(entry.info.name)} · OrzWebMC Embed</title>
                 ${Branding.FAVICON_LINKS}
                 <style>
-                  html,body{height:100%;margin:0;background:#000;color:#eee;font:14px system-ui,sans-serif}
+                  html,body{height:100%;height:100dvh;margin:0;background:#000;color:#eee;font:14px system-ui,sans-serif;-webkit-text-size-adjust:100%}
                   iframe{display:block;width:100%;height:100%;border:0}
-                  .loading{position:fixed;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;gap:10px;background:#08090d;color:#9ca3af;transition:opacity .3s}
+                  .loading{position:fixed;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px;padding:16px;text-align:center;background:#08090d;color:#9ca3af;transition:opacity .3s}
                   .loading.hidden{opacity:0;pointer-events:none}
                   .loading .brand-icon{width:36px;height:36px;flex:0 0 auto}
                   .spinner{width:22px;height:22px;border:2px solid #2b213e;border-top-color:#c4b5fd;border-radius:50%;animation:spin .9s linear infinite}
