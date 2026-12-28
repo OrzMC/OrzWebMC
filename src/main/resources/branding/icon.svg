@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>OrzWebMC — Browser and voxel</title>
+  <rect width="512" height="512" rx="72" fill="#15131F"/>
+  <rect x="76" y="88" width="360" height="336" rx="30" fill="none" stroke="#C4B5FD" stroke-width="28"/>
+  <path d="M76 164H436" stroke="#C4B5FD" stroke-width="28"/>
+  <rect x="116" y="112" width="28" height="28" rx="5" fill="#C4B5FD"/>
+  <rect x="158" y="112" width="28" height="28" rx="5" fill="#8B5CF6"/>
+  <path d="M256 194L356 250L256 306L156 250Z" fill="#DDD0FF"/>
+  <path d="M156 250L256 306V398L156 342Z" fill="#8B5CF6"/>
+  <path d="M356 250L256 306V398L356 342Z" fill="#6D28D9"/>
+</svg>

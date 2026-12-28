@@ -1,11 +1,14 @@
 # OrzWebMC 文档索引
 
+<img src="../src/main/resources/branding/icon.svg" width="72" height="72" alt="OrzWebMC 项目图标">
+
 > 本仓现在的主线是 **Web 客户端托管服务**（自部署入口/深链/外嵌，不含客户端本体）；
 > Eaglercraft 原理与「自研协议网关」调研保留为背景/暂缓方案。
 > 服务端运维细节在 `OrzMCDeploy`，玩家入口在 `OrzMCSite`，不在这里重复。
 
 | 文档 | 状态 | 读者 | 内容 |
 |:--|:--|:--|:--|
+| [branding.md](branding.md) | 生效 | 维护者 | 项目图标源、PNG、ICO 与 Web 接入 |
 | [client-hosting-service.md](client-hosting-service.md) | **可运行（2026-11-22）** | 部署 / 集成 | **Web 客户端托管服务**：数据目录/版本发现、`/play` 深链、`/embed`、API、Docker、与 site/OrzMCDeploy 集成 |
 | [live-streaming.md](live-streaming.md) | **可用（2026-12-08）** | 部署 / 开发者 | **直播推流**：客户端 WebCodecs 编码 + 服务端 RTMP 字节泵；平台配置（B 站/YouTube）、能力矩阵、开关与安全 |
 | [eaglercraft-internals.md](eaglercraft-internals.md) | P0 完成（2026-11-22） | 所有人 | **原理拆解**：两代客户端、传输层、握手、登录时序、服务端参考实现、能力/皮肤/语音、限制与陷阱 |

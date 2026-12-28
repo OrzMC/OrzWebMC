@@ -10,6 +10,7 @@ import io.ktor.server.application.install
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondFile
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
@@ -83,7 +84,8 @@ fun Application.module(cfg: Config) {
                 <html lang="zh-CN"><head>
                 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
                 <meta name="color-scheme" content="dark">
-                <title>OrzMC · Web 客户端</title>
+                <title>OrzWebMC · Web 客户端</title>
+                ${Branding.FAVICON_LINKS}
                 <style>
                   :root{color-scheme:dark;--bg:#090a0e;--panel:#11131a;--line:#272b38;--text:#f4f4f5;--muted:#9ca3af;--accent:#8b5cf6;--accent-2:#6d28d9;--accent-soft:#c4b5fd}
                   *{box-sizing:border-box}
@@ -94,7 +96,7 @@ fun Application.module(cfg: Config) {
                   .landing{width:min(820px,100%);margin:0 auto;padding:clamp(52px,11vh,120px) 22px 40px}
                   .hero{margin-bottom:26px}
                   .eyebrow{display:inline-flex;align-items:center;gap:8px;color:var(--accent-soft);font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
-                  .eyebrow:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 18px var(--accent)}
+                  .eyebrow img{display:block;width:42px;height:42px;flex:0 0 auto}
                   h1{font-size:clamp(34px,5.8vw,56px);line-height:1.04;letter-spacing:-.045em;margin:16px 0 12px}
                   .lead{margin:0;color:var(--muted);font-size:15px;line-height:1.6;white-space:nowrap}
                   .panel{margin-top:28px;background:linear-gradient(155deg,rgba(255,255,255,.065),rgba(255,255,255,.02));border:1px solid var(--line);border-radius:18px;padding:16px;box-shadow:0 28px 80px rgba(0,0,0,.32)}
@@ -134,7 +136,7 @@ fun Application.module(cfg: Config) {
                 </style></head><body>
                 <main class="landing">
                   <header class="hero">
-                    <div class="eyebrow">OrzMC · Self-hosted</div>
+                    <div class="eyebrow"><img src="${Branding.SVG_PATH}" width="42" height="42" alt="">OrzWebMC · Self-hosted</div>
                     <h1>浏览器直接进服</h1>
                     <p class="lead">填服务器地址，选版本，立即进游戏。</p>
                   </header>
@@ -332,17 +334,19 @@ fun Application.module(cfg: Config) {
                 <!doctype html><html lang="zh-CN"><head>
                 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
                 <meta name="color-scheme" content="dark">
-                <title>${esc(entry.info.name)} · Embed</title>
+                <title>${esc(entry.info.name)} · OrzWebMC Embed</title>
+                ${Branding.FAVICON_LINKS}
                 <style>
                   html,body{height:100%;margin:0;background:#000;color:#eee;font:14px system-ui,sans-serif}
                   iframe{display:block;width:100%;height:100%;border:0}
                   .loading{position:fixed;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;gap:10px;background:#08090d;color:#9ca3af;transition:opacity .3s}
                   .loading.hidden{opacity:0;pointer-events:none}
+                  .loading .brand-icon{width:36px;height:36px;flex:0 0 auto}
                   .spinner{width:22px;height:22px;border:2px solid #2b213e;border-top-color:#c4b5fd;border-radius:50%;animation:spin .9s linear infinite}
                   @keyframes spin{to{transform:rotate(360deg)}}
                 </style>
                 </head><body>
-                <div id="loading" class="loading"><div class="spinner"></div><span>正在加载客户端…</span></div>
+                <div id="loading" class="loading"><img class="brand-icon" src="${Branding.SVG_PATH}" width="36" height="36" alt=""><div class="spinner"></div><span>正在加载客户端…</span></div>
                 <iframe id="game" data-src="/play/raw?${esc(q)}" allow="fullscreen; gamepad; pointer-lock; keyboard-map; keyboard-lock; clipboard-write; autoplay" allowfullscreen></iframe>
                 <script>
                 (function(){
@@ -427,8 +431,25 @@ fun Application.module(cfg: Config) {
             call.respondFile(file.toFile())
         }
 
-        get("/favicon.ico") { call.respond(HttpStatusCode.NoContent) }
+        // Only these fixed, packaged public assets are exposed; no data-dir or token lookup.
+        get(Branding.SVG_PATH) {
+            call.brandingHeaders()
+            call.respondBytes(Branding.svg, ContentType.parse("image/svg+xml"))
+        }
+        get(Branding.PNG_PATH) {
+            call.brandingHeaders()
+            call.respondBytes(Branding.png, ContentType.Image.PNG)
+        }
+        get(Branding.ICO_PATH) {
+            call.brandingHeaders()
+            call.respondBytes(Branding.ico, ContentType.parse("image/x-icon"))
+        }
     }
+}
+
+private fun ApplicationCall.brandingHeaders() {
+    response.header(HttpHeaders.CacheControl, "public, max-age=86400")
+    response.header("X-Content-Type-Options", "nosniff")
 }
 
 private fun ApplicationCall.versionParam(cfg: Config, registry: VersionRegistry): String? =

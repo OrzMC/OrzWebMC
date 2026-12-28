@@ -67,6 +67,7 @@ data/versions/
 | `GET /api/versions` | 版本清单 JSON（id/name/protocol/runtime/notes/playUrl/embedUrl），带 CORS |
 | `GET /api/health` | `{"status":"ok","versions":N}` |
 | `GET /client/<version>/<path>` | 版本目录内静态文件（扩展名白名单、防路径穿越） |
+| `GET /branding/icon.svg`、`/branding/icon.png`、`/favicon.ico` | 固定 JAR 内品牌资源，公开可缓存，不读取或改写客户端数据目录 |
 
 深链示例：
 
