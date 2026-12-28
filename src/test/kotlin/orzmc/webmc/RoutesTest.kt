@@ -1,12 +1,15 @@
 package orzmc.webmc
 
+import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -93,6 +96,43 @@ class RoutesTest {
         val asset = client.get("/client/26.3/assets/test.js")
         assertEquals(HttpStatusCode.OK, asset.status)
         assertContains(asset.bodyAsText(), "console.log")
+    }
+
+    @Test
+    fun packagedBrandingIsPublicAndPresentInHostPagesOnly() = testApplication {
+        val data = makeData()
+        application { module(cfg(data, token = "secret")) }
+
+        val assets = listOf(
+            Triple(Branding.SVG_PATH, "image/svg+xml", Branding.svg),
+            Triple(Branding.PNG_PATH, "image/png", Branding.png),
+            Triple(Branding.ICO_PATH, "image/x-icon", Branding.ico),
+        )
+        for ((path, mime, expected) in assets) {
+            val response = client.get(path)
+            assertEquals(HttpStatusCode.OK, response.status)
+            assertEquals(mime, response.headers[HttpHeaders.ContentType]?.substringBefore(';'))
+            assertEquals("public, max-age=86400", response.headers[HttpHeaders.CacheControl])
+            assertEquals("nosniff", response.headers["X-Content-Type-Options"])
+            assertContentEquals(expected, response.body<ByteArray>())
+        }
+        assertContains(Branding.svg.decodeToString(), "viewBox=\"0 0 512 512\"")
+        assertContentEquals(byteArrayOf(0, 0, 1, 0, 3, 0), Branding.ico.copyOf(6))
+
+        for (path in listOf("/", "/play?version=26.3&token=secret", "/embed?version=26.3&token=secret")) {
+            val response = client.get(path)
+            assertEquals(HttpStatusCode.OK, response.status)
+            val html = response.bodyAsText()
+            assertContains(html, Branding.FAVICON_LINKS)
+            assertContains(html, "<img")
+            assertContains(html, "src=\"${Branding.SVG_PATH}\"")
+        }
+        val raw = client.get("/play/raw?version=26.3&token=secret")
+        assertEquals(HttpStatusCode.OK, raw.status)
+        assertFalse(raw.bodyAsText().contains(Branding.SVG_PATH))
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/play?version=26.3").status)
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/embed?version=26.3").status)
+        assertEquals(HttpStatusCode.NotFound, client.get("/branding/missing.svg").status)
     }
 
     @Test

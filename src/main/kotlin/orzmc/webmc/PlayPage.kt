@@ -31,7 +31,8 @@ internal object PlayPage {
             <html lang="zh-CN"><head>
             <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
             <meta name="color-scheme" content="dark">
-            <title>${esc(displayName(entry.info))} · OrzMC</title>
+            <title>${esc(displayName(entry.info))} · OrzWebMC</title>
+            ${Branding.FAVICON_LINKS}
             <style>
               :root{color-scheme:dark;--bg:#05060a;--line:#2a2e3a;--text:#f4f4f5;--muted:#9ca3af;--accent:#8b5cf6;--accent-soft:#c4b5fd;--pad:clamp(10px,2vw,22px)}
               *{box-sizing:border-box}
@@ -46,6 +47,7 @@ internal object PlayPage {
               .back:hover{background:#232735;color:var(--text)}
               .icon{width:16px;height:16px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
               .back .icon{width:18px;height:18px}
+              .brand-icon{display:block;width:30px;height:30px;flex:0 0 auto}
               .titles{display:flex;flex-direction:column;min-width:0;flex:1 1 auto;padding:0 2px}
               .titles strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:650}
               .titles span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:11px}
@@ -81,12 +83,13 @@ internal object PlayPage {
               @keyframes share-pop{from{opacity:0;transform:translateY(-4px) scale(.98)}to{opacity:1;transform:none}}
               .toast{position:fixed;left:50%;bottom:24px;z-index:80;max-width:calc(100vw - 32px);padding:9px 14px;border:1px solid #343949;border-radius:10px;background:rgba(17,19,26,.96);color:#e5e7eb;font-size:12px;font-weight:600;box-shadow:0 12px 32px rgba(0,0,0,.45);opacity:0;visibility:hidden;transform:translate(-50%,12px);transition:opacity .2s ease,transform .2s ease,visibility .2s ease;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
               .toast.show{opacity:1;visibility:visible;transform:translate(-50%,0)}
-              @media (max-width:640px){.play-bar{min-height:44px}.bar-button{padding:0 9px}.titles span{display:none}.play-shell{height:calc(100vh - var(--pad) * 2)}}
+              @media (max-width:640px){.play-bar{min-height:44px}.brand-icon{width:24px;height:24px}.bar-button{padding:0 9px}.titles span{display:none}.play-shell{height:calc(100vh - var(--pad) * 2)}}
             </style>${live.styles}</head><body>
             <div class="play-root">
               <div id="shell" class="$shellClass">
                 <header class="play-bar">
                   <a class="back" href="${esc(backHref)}" title="返回版本列表" aria-label="返回版本列表"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></a>
+                  <img class="brand-icon" src="${Branding.SVG_PATH}" width="30" height="30" alt="OrzWebMC">
                   <div class="titles">
                     <strong>${esc(displayName(entry.info))}</strong>
                     <span>${esc(serverLabel)}</span>

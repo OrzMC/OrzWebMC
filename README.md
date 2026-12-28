@@ -1,5 +1,7 @@
 # OrzWebMC — 自托管 Web 客户端托管服务
 
+<img src="src/main/resources/branding/icon.svg" width="112" height="112" alt="OrzWebMC 项目图标">
+
 > **定位**：给 Eaglercraft 网页客户端提供**自托管入口、深链、外嵌**的最小服务。
 > **不包含客户端本体**：客户端由部署者自行从官方来源下载，放进挂载的数据目录；
 > 本仓库、Docker 镜像与发布物**零客户端文件**。
@@ -129,6 +131,7 @@ data/versions/
 | 路径 | 说明 |
 |---|---|
 | `GET /` | 极简启动页（版本列表 + 地址输入） |
+| `GET /branding/icon.svg`、`/branding/icon.png`、`/favicon.ico` | 项目自有品牌资源（无需 token） |
 | `GET /play?version=&server=` | 客户端 HTML（注入 `joinServer`；`joinServer` 参数也接受） |
 | `GET /embed?version=&server=` | 可 iframe 外壳；`WebMC.join/setVersion/reload` |
 | `GET /api/versions` | 版本清单 JSON（CORS） |
@@ -169,6 +172,7 @@ data/versions/
 ## 6. 文档
 
 | 文档 | 内容 |
+| [`docs/branding.md`](docs/branding.md) | 项目图标与 Web / favicon 资源维护 |
 |---|---|
 | [`docs/client-hosting-service.md`](docs/client-hosting-service.md) | **本服务**：接口/配置/部署/外嵌/集成/测试 |
 | [`docs/live-streaming.md`](docs/live-streaming.md) | **直播推流**：链路、平台配置、能力矩阵、配置、安全、验收 |
