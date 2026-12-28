@@ -37,7 +37,16 @@
     'btn.windowed': '小窗',
     'fab.live': '直播中',
     'diag.title': '直播诊断',
-    'diag.thumb': '↑ 编码器实际收到的画面（1 秒刷新）',
+    'diag.thumb': '编码器实际收到的画面（1 秒刷新）',
+    'auth.title': '需要直播访问凭据',
+    'auth.desc': '当前页面没有直播访问权限。请输入管理员提供的直播访问凭据后继续。',
+    'auth.label': '直播访问凭据',
+    'auth.placeholder': '粘贴访问凭据',
+    'auth.submit': '验证并继续',
+    'auth.need': '需要直播访问凭据后才能使用直播功能',
+    'auth.checking': '正在验证…',
+    'auth.invalid': '凭据不正确，请重新输入',
+    'auth.empty': '请输入直播访问凭据',
     'msg.creating': '正在创建推流会话…',
     'msg.capturing': '正在采集游戏画面…',
     'msg.pickTab': '请选择要共享音频的标签页（选当前标签页并勾选「分享标签页音频」）…',
@@ -64,8 +73,17 @@
     });
   }
 
-  // 令牌：配置优先，其次 URL 的 ?token=（webmc 的访问令牌就是这么传的）
-  var token = cfg.token || new URLSearchParams(location.search).get('token') || '';
+  function readStoredToken() {
+    try { return sessionStorage.getItem('webmcLiveToken') || ''; } catch (e) { return ''; }
+  }
+  function storeToken(value) {
+    try {
+      if (value) sessionStorage.setItem('webmcLiveToken', value);
+      else sessionStorage.removeItem('webmcLiveToken');
+    } catch (e) { }
+  }
+  // 令牌：配置优先，其次 URL 的 ?token=（访问令牌），再次本会话内已通过验证的直播凭据
+  var token = cfg.token || new URLSearchParams(location.search).get('token') || readStoredToken() || '';
   // API 前缀：反代到子路径时可改
   var API_BASE = cfg.apiBase || '/live';
   var selectProvider = document.getElementById('live-provider');
@@ -81,11 +99,17 @@
   var message = document.getElementById('live-message');
   var startButton = document.getElementById('live-start');
   var fabText = document.getElementById('live-fab-text');
+  var authDialog = document.getElementById('live-auth-dialog');
+  var authForm = document.getElementById('live-auth-form');
+  var authInput = document.getElementById('live-auth-token');
+  var authMessage = document.getElementById('live-auth-message');
+  var authSubmit = document.getElementById('live-auth-submit');
   var shell = document.querySelector(cfg.shellSelector || '#shell');
   var frame = document.querySelector(cfg.iframeSelector || '#game');
 
   var live = null;          // 当前推流状态
   var pendingReplaceId = null;  // 重开时要顶掉的旧会话 id
+  var authorizedToken = '';     // 本次会话内已验证通过的直播凭据
 
   /* ---- 7×24 自愈状态 ---- */
   // wantLive：用户希望保持在播。只有它为 true 时，连接断开才自动重连（用户主动停止时置 false）。
@@ -317,7 +341,7 @@
     var upscaled = !!size && srcH < profile.height - 8;
     autoSummary.textContent = profile.height + 'p · ' + profile.fps + 'fps · '
       + (profile.bitrateKbps / 1000).toFixed(1) + ' Mbps · 画面 ' + src
-      + (upscaled ? ' → ' + profile.width + '×' + profile.height : '')
+      + (upscaled ? '，放大到 ' + profile.width + '×' + profile.height : '')
       + (offRatio ? '（比例 ' + aspect.toFixed(2) + ':1）' : '');
     var tip = '固定按 ' + profile.height + 'p / ' + profile.width + '×' + profile.height
       + '（16:9，平台主流规格）推流';
@@ -394,6 +418,56 @@
     if (typeof dialog.close === 'function') dialog.close();
     else dialog.removeAttribute('open');
     focusGame();
+  }
+
+  /* ------------------------------------------------- 直播访问凭据（点击即校验） */
+
+  function setAuthMessage(text, isError) {
+    if (!authMessage) return;
+    authMessage.textContent = text || '';
+    authMessage.classList.toggle('error', !!isError);
+  }
+
+  function openAuthDialog(reason) {
+    if (!authDialog) {
+      openDialog();
+      setMessage(reason || t('auth.need'), true);
+      return;
+    }
+    setAuthMessage(reason || '', !!reason);
+    authInput.value = '';
+    if (typeof authDialog.showModal === 'function') authDialog.showModal();
+    else authDialog.setAttribute('open', '');
+    authInput.focus();
+  }
+
+  function closeAuthDialog() {
+    if (!authDialog) return;
+    if (typeof authDialog.close === 'function') authDialog.close();
+    else authDialog.removeAttribute('open');
+    focusGame();
+  }
+
+  /**
+   * 点击「直播」时先探测权限：没凭据 / 凭据失效就弹出输入框，验证通过后才进入开播弹窗。
+   * 这样不会出现「填完密钥、点了开始直播才发现 401」的挫败感。
+   */
+  async function ensureAuthorizedAndOpen() {
+    if (cfg.requireToken === false) { openDialog(); return; }
+    if (!token) { openAuthDialog(t('auth.need')); return; }
+    if (authorizedToken && authorizedToken === token) { openDialog(); return; }
+    try {
+      await api('/live/api/providers');
+      authorizedToken = token;
+      openDialog();
+    } catch (e) {
+      if (e && e.name === 'Unauthorized') {
+        openAuthDialog(t('auth.need'));
+      } else {
+        openDialog();
+        setMessage(errorText(e), true);
+      }
+    }
   }
 
   /* 推流中把顶部工具栏自动隐藏：鼠标 2.5 秒不动就淡出，动一下再出来。
@@ -831,7 +905,7 @@
         + ' · 模式 ' + (live.rateMode || 'variable'));
       var enc0 = live.videoEncoder;
       var queue = enc0 && enc0.encodeQueueSize != null ? enc0.encodeQueueSize : '?';
-      lines.push(diagPad('帧', 8) + '入 ' + (live.framesIn || 0) + ' → 出 ' + (live.videoOutputs || 0)
+      lines.push(diagPad('帧', 8) + '入 ' + (live.framesIn || 0) + '，出 ' + (live.videoOutputs || 0)
         + '（' + (live.outputFps || 0) + '/s）'
         + ' · 丢 ' + (live.framesIn ? Math.round((live.dropped || 0) * 100 / live.framesIn) : 0) + '%'
         + ' · 编码队列 ' + queue
@@ -855,7 +929,7 @@
       if (size && !forceOutputHeight) {   // 自动降档是刻意行为，不算「不一致」
         var prof = autoProfile(size.width, size.height, limitsFor(selectedProviders()));
         if (prof.width !== live.videoConfig.width || prof.height !== live.videoConfig.height) {
-          lines.push(diagPad('⚠ 按源', 8) + '应推 ' + prof.width + '×' + prof.height
+          lines.push(diagPad('注意 按源', 8) + '应推 ' + prof.width + '×' + prof.height
             + '（' + prof.bitrateKbps + ' kbps），与实编码不一致 —— 中途改了窗口/分辨率？'
             + '停播重开会按新尺寸编码');
         }
@@ -879,7 +953,7 @@
     /* ---- 环境（报 issue 时需要） ---- */
     lines.push(diagPad('前端', 8) + 'build ' + (cfg.build || '?')
       + (window.__webmcLiveServerBuild && window.__webmcLiveServerBuild !== cfg.build
-        ? ' ← 服务端已更新为 ' + window.__webmcLiveServerBuild + '，刷新后生效' : ''));
+        ? '（服务端已更新为 ' + window.__webmcLiveServerBuild + '，刷新后生效）' : ''));
     lines.push(diagPad('UA', 8) + (navigator.userAgent || '').slice(0, 110));
     return lines.join('\n');
   }
@@ -925,7 +999,7 @@
     var s = m.sessions || {};
     var lines = [];
     var threadDelta = metricsBaseline && typeof m.threads === 'number' && m.threads !== metricsBaseline.threads
-      ? '（基线 ' + metricsBaseline.threads + '，↑' + (m.threads - metricsBaseline.threads) + '）' : '';
+      ? '（基线 ' + metricsBaseline.threads + '，较基线 +' + (m.threads - metricsBaseline.threads) + '）' : '';
     lines.push(diagPad('服务端', 8) + '已运行 ' + formatDuration((m.uptimeMs || 0))
       + ' · 指标 ' + (serverMetricsAt ? formatClock(serverMetricsAt) : '—'));
     lines.push(diagPad('JVM', 8) + '堆 ' + (m.heapUsedMb == null ? '?' : m.heapUsedMb) + '/'
@@ -954,7 +1028,7 @@
     if (metricsBaseline && typeof m.threads === 'number' && m.threads - metricsBaseline.threads >= 20) {
       warn.push('线程数持续上涨（泄漏）');
     }
-    if (warn.length) lines.push(diagPad('⚠ 可疑', 8) + warn.join('；'));
+    if (warn.length) lines.push(diagPad('注意 可疑', 8) + warn.join('；'));
     return lines.join('\n');
   }
 
@@ -1726,7 +1800,7 @@
       var downTargets = (stats.targets || []).filter(function (t) { return t && t.connected === false; });
       if (downTargets.length) {
         var names = downTargets.map(function (t) { return t.provider + '：' + (t.error || '已断开'); }).join('；');
-        setMessage('⚠ ' + names + '（服务端正在自动重连）', true);
+        setMessage('注意：' + names + '（服务端正在自动重连）', true);
       } else {
         setMessage(t('msg.live') + formatDuration(stats.uptimeMs) + ' · ' + stats.kbps + ' kbps');
       }
@@ -1910,7 +1984,51 @@
 
   /* --------------------------------------------------------------- 事件 */
 
-  button.addEventListener('click', openDialog);
+  var authCheckBusy = false;
+  button.addEventListener('click', function () {
+    if (live || authCheckBusy) return;
+    authCheckBusy = true;
+    ensureAuthorizedAndOpen().then(finishAuthCheck, finishAuthCheck);
+    function finishAuthCheck() {
+      authCheckBusy = false;
+    }
+  });
+  if (authForm && authInput) {
+    authForm.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      var candidate = authInput.value.trim();
+      if (!candidate) {
+        setAuthMessage(t('auth.empty'), true);
+        authInput.focus();
+        return;
+      }
+      if (authSubmit) authSubmit.disabled = true;
+      setAuthMessage(t('auth.checking'), false);
+      var prev = token;
+      token = candidate;
+      try {
+        await api('/live/api/providers');
+        authorizedToken = candidate;
+        storeToken(candidate);
+        setAuthMessage('');
+        closeAuthDialog();
+        authInput.value = '';
+        openDialog();
+      } catch (e) {
+        token = prev;
+        if (e && e.name === 'Unauthorized') setAuthMessage(t('auth.invalid'), true);
+        else setAuthMessage(errorText(e), true);
+        authInput.focus();
+      } finally {
+        if (authSubmit) authSubmit.disabled = false;
+      }
+    });
+  }
+  var authClose = document.getElementById('live-auth-close');
+  var authCancel = document.getElementById('live-auth-cancel');
+  if (authClose) authClose.addEventListener('click', closeAuthDialog);
+  if (authCancel) authCancel.addEventListener('click', closeAuthDialog);
+  if (authDialog) authDialog.addEventListener('cancel', function (event) { event.preventDefault(); closeAuthDialog(); });
   document.getElementById('live-close').addEventListener('click', closeDialog);
   document.getElementById('live-cancel').addEventListener('click', closeDialog);
   selectProvider.addEventListener('change', refreshLimits);

@@ -21,6 +21,7 @@ internal object PlayPage {
         rawQuery: String,
         backHref: String,
         full: Boolean,
+        embedSrc: String = "",
         live: LiveFragments = LiveFragments(),
     ): String {
         val shellClass = if (full) "play-shell full" else "play-shell"
@@ -41,13 +42,16 @@ internal object PlayPage {
               .play-shell.full{position:fixed;inset:0;z-index:1;width:100vw;max-width:none;height:100vh;max-height:none;gap:0;background:#000}
               .play-bar{display:flex;align-items:center;gap:8px;flex:0 0 auto;min-height:46px;padding:4px 8px 4px 5px;border:1px solid var(--line);border-radius:12px;background:rgba(17,19,26,.9);backdrop-filter:blur(12px)}
               .play-shell.full .play-bar{position:absolute;top:10px;left:50%;z-index:20;width:min(780px,calc(100% - 20px));transform:translateX(-50%);box-shadow:0 12px 40px rgba(0,0,0,.45);background:rgba(12,14,20,.88)}
-              .back{display:grid;place-items:center;width:34px;height:34px;flex:0 0 auto;border-radius:9px;color:var(--muted);font-size:20px;line-height:1}
+              .back{display:grid;place-items:center;width:34px;height:34px;flex:0 0 auto;border-radius:9px;color:var(--muted);text-decoration:none;line-height:1}
               .back:hover{background:#232735;color:var(--text)}
+              .icon{width:16px;height:16px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+              .back .icon{width:18px;height:18px}
               .titles{display:flex;flex-direction:column;min-width:0;flex:1 1 auto;padding:0 2px}
               .titles strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:650}
               .titles span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:11px}
               .actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}
-              .bar-button{height:32px;padding:0 11px;border:1px solid #343949;border-radius:8px;background:#171a24;color:#d7dae2;font:inherit;font-size:12px;font-weight:650;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+              .bar-button{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:32px;padding:0 11px;border:1px solid #343949;border-radius:8px;background:#171a24;color:#d7dae2;font:inherit;font-size:12px;font-weight:650;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+              .bar-button .icon{width:14px;height:14px}
               .bar-button:hover{border-color:#4c3a76;background:#232735;color:#fff}
               .bar-button.primary{border-color:#5b3b9a;background:#2b1c4a;color:#ddd0ff}
               .stage{position:relative;flex:1 1 auto;min-height:0;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:#000;box-shadow:0 24px 80px rgba(0,0,0,.42)}
@@ -63,12 +67,26 @@ internal object PlayPage {
               .elapsed{color:#70788a;font-size:11px;font-variant-numeric:tabular-nums}
               @keyframes spin{to{transform:rotate(360deg)}}
               @keyframes slide{0%{transform:translateX(-130%)}100%{transform:translateX(360%)}}
+              .share-popover{position:fixed;z-index:90;min-width:212px;padding:6px;border:1px solid rgba(255,255,255,.12);border-radius:13px;background:rgba(24,27,36,.97);color:var(--text);box-shadow:0 18px 50px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.3);backdrop-filter:blur(18px);animation:share-pop .12s ease}
+              .share-popover[hidden]{display:none}
+              .share-popover:before{content:"";position:absolute;top:-5px;left:calc(var(--share-arrow-x,22px) - 5px);width:10px;height:10px;background:#181b24;border-left:1px solid rgba(255,255,255,.12);border-top:1px solid rgba(255,255,255,.12);transform:rotate(45deg);border-radius:2px 0 0 0}
+              .share-popover.above:before{top:auto;bottom:-5px;transform:rotate(225deg);border-radius:0 2px 0 0}
+              .share-item{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:#e5e7eb;font:inherit;font-size:13px;font-weight:500;text-align:left;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s}
+              .share-item:hover,.share-item:focus-visible{background:rgba(255,255,255,.1);color:#fff;outline:none}
+              .share-item .icon{width:16px;height:16px;color:#aeb6c8}
+              .share-item:hover .icon,.share-item:focus-visible .icon{color:#fff}
+              .share-item .icon-fill{fill:currentColor;stroke:none}
+              .share-sep{height:1px;margin:5px 6px;background:rgba(255,255,255,.1)}
+              .share-sep[hidden]{display:none}
+              @keyframes share-pop{from{opacity:0;transform:translateY(-4px) scale(.98)}to{opacity:1;transform:none}}
+              .toast{position:fixed;left:50%;bottom:24px;z-index:80;max-width:calc(100vw - 32px);padding:9px 14px;border:1px solid #343949;border-radius:10px;background:rgba(17,19,26,.96);color:#e5e7eb;font-size:12px;font-weight:600;box-shadow:0 12px 32px rgba(0,0,0,.45);opacity:0;visibility:hidden;transform:translate(-50%,12px);transition:opacity .2s ease,transform .2s ease,visibility .2s ease;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+              .toast.show{opacity:1;visibility:visible;transform:translate(-50%,0)}
               @media (max-width:640px){.play-bar{min-height:44px}.bar-button{padding:0 9px}.titles span{display:none}.play-shell{height:calc(100vh - var(--pad) * 2)}}
             </style>${live.styles}</head><body>
             <div class="play-root">
               <div id="shell" class="$shellClass">
                 <header class="play-bar">
-                  <a class="back" href="${esc(backHref)}" title="返回版本列表" aria-label="返回版本列表">←</a>
+                  <a class="back" href="${esc(backHref)}" title="返回版本列表" aria-label="返回版本列表"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></a>
                   <div class="titles">
                     <strong>${esc(displayName(entry.info))}</strong>
                     <span>${esc(serverLabel)}</span>
@@ -76,6 +94,7 @@ internal object PlayPage {
                   <div class="actions">
                     <button id="reload" class="bar-button" type="button" title="重新加载客户端">刷新</button>
                     <button id="size" class="bar-button primary" type="button" aria-pressed="$full">$sizeLabel</button>${live.button}
+                    <button id="share" class="bar-button" type="button" title="分享" aria-haspopup="menu" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg><span>分享</span></button>
                   </div>
                 </header>
                 <main class="stage">
@@ -91,6 +110,18 @@ internal object PlayPage {
                 </main>
               </div>
             </div>${live.dialog}
+            <div id="share-popover" class="share-popover" role="menu" aria-label="分享方式" hidden>
+              <button type="button" class="share-item" id="share-copy-link" role="menuitem"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg><span>复制链接</span></button>
+              <button type="button" class="share-item" id="share-copy-embed" role="menuitem"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></svg><span>复制嵌入代码</span></button>
+              <div class="share-sep" role="separator"></div>
+              <button type="button" class="share-item" data-platform="x" role="menuitem"><svg class="icon icon-fill" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.9 2H22l-6.8 7.8L23 22h-6.2l-4.9-6.4L6.3 22H3.2l7.3-8.3L1.5 2h6.4l4.4 5.8L18.9 2Zm-1.1 18h1.7L7.1 3.9H5.3L17.8 20Z"/></svg><span>分享到 X</span></button>
+              <button type="button" class="share-item" data-platform="telegram" role="menuitem"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg><span>分享到 Telegram</span></button>
+              <button type="button" class="share-item" data-platform="weibo" role="menuitem"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg><span>分享到微博</span></button>
+              <button type="button" class="share-item" data-platform="qq" role="menuitem"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>分享到 QQ</span></button>
+              <div class="share-sep" id="share-native-sep" hidden role="separator"></div>
+              <button type="button" class="share-item" id="share-native" hidden role="menuitem"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg><span>系统分享</span></button>
+            </div>
+            <div id="toast" class="toast" role="status" aria-live="polite"></div>
             <script>
             (function(){
               var shell=document.getElementById('shell');
@@ -99,7 +130,10 @@ internal object PlayPage {
               var elapsed=document.getElementById('elapsed');
               var sizeButton=document.getElementById('size');
               var reloadButton=document.getElementById('reload');
-              var started=0, ticker=0;
+              var shareButton=document.getElementById('share');
+              var sharePopover=document.getElementById('share-popover');
+              var toast=document.getElementById('toast');
+              var started=0, ticker=0, toastTimer=0;
               function setLoading(on){
                 loading.classList.toggle('hidden',!on);
                 loading.setAttribute('aria-hidden',on?'false':'true');
@@ -120,6 +154,40 @@ internal object PlayPage {
                 clearInterval(ticker);
                 ticker=setInterval(updateElapsed,1000);
                 setLoading(true);
+              }
+              function showToast(text){
+                toast.textContent=text;
+                toast.classList.add('show');
+                clearTimeout(toastTimer);
+                toastTimer=setTimeout(function(){toast.classList.remove('show');},2200);
+              }
+              function legacyCopy(text){
+                return new Promise(function(resolve,reject){
+                  try{
+                    var area=document.createElement('textarea');
+                    area.value=text;
+                    area.setAttribute('readonly','');
+                    area.style.position='fixed';
+                    area.style.top='-1000px';
+                    document.body.appendChild(area);
+                    area.select();
+                    var ok=document.execCommand('copy');
+                    document.body.removeChild(area);
+                    if(ok)resolve();else reject(new Error('copy failed'));
+                  }catch(e){reject(e);}
+                });
+              }
+              function copyText(text){
+                if(navigator.clipboard&&navigator.clipboard.writeText){
+                  return navigator.clipboard.writeText(text).catch(function(){return legacyCopy(text);});
+                }
+                return legacyCopy(text);
+              }
+              function embedSnippet(){
+                var src=${js(embedSrc)};
+                if(src.charAt(0)==='/')src=location.origin+src;
+                var safe=src.replace(/&/g,'&amp;').replace(/"/g,'&quot;');
+                return '<iframe src="'+safe+'" style="width:100%;aspect-ratio:16/9;border:0" allow="fullscreen; gamepad; pointer-lock; keyboard-map; keyboard-lock; clipboard-write; autoplay" allowfullscreen></iframe>';
               }
               frame.addEventListener('load',function(){
                 clearInterval(ticker);
@@ -201,6 +269,128 @@ internal object PlayPage {
                 frame.src=frame.getAttribute('data-src');
                 focusGame();
               });
+              var shareTitle=${js(displayName(entry.info))};
+              var sharePinned=false, shareHoverTimer=0, shareCloseTimer=0;
+              function positionSharePopover(){
+                if(!sharePopover||sharePopover.hidden||!shareButton)return;
+                var rect=shareButton.getBoundingClientRect();
+                var pw=sharePopover.offsetWidth, ph=sharePopover.offsetHeight;
+                var margin=10, gap=8;
+                var left=Math.min(Math.max(margin,rect.right-pw),window.innerWidth-pw-margin);
+                var top=rect.bottom+gap, above=false;
+                if(top+ph>window.innerHeight-margin&&rect.top-ph-gap>margin){
+                  top=rect.top-ph-gap; above=true;
+                }
+                var arrowX=Math.min(Math.max(rect.left+rect.width/2-left,18),pw-18);
+                sharePopover.style.left=Math.round(left)+'px';
+                sharePopover.style.top=Math.round(top)+'px';
+                sharePopover.style.setProperty('--share-arrow-x',Math.round(arrowX)+'px');
+                sharePopover.classList.toggle('above',above);
+              }
+              function openShare(pinned){
+                if(!sharePopover)return;
+                clearTimeout(shareCloseTimer);
+                sharePopover.hidden=false;
+                sharePinned=pinned!==false;
+                positionSharePopover();
+                if(shareButton)shareButton.setAttribute('aria-expanded','true');
+              }
+              function closeShare(){
+                if(!sharePopover)return;
+                sharePopover.hidden=true;
+                sharePinned=false;
+                if(shareButton)shareButton.setAttribute('aria-expanded','false');
+              }
+              function scheduleShareClose(delay){
+                clearTimeout(shareCloseTimer);
+                shareCloseTimer=setTimeout(function(){if(!sharePinned)closeShare();},delay||180);
+              }
+              function copyWithToast(text,okText){
+                copyText(text).then(function(){showToast(okText);},function(){showToast('复制失败，请检查剪贴板权限');});
+              }
+              function socialShareUrl(platform){
+                var url=encodeURIComponent(location.href);
+                var title=encodeURIComponent(shareTitle+' · OrzMC');
+                if(platform==='x')return 'https://twitter.com/intent/tweet?url='+url+'&text='+title;
+                if(platform==='telegram')return 'https://t.me/share/url?url='+url+'&text='+title;
+                if(platform==='weibo')return 'https://service.weibo.com/share/share.php?url='+url+'&title='+title;
+                if(platform==='qq')return 'https://connect.qq.com/widget/shareqq/index.html?url='+url+'&title='+title;
+                return '';
+              }
+              if(shareButton){
+                shareButton.addEventListener('pointerenter',function(event){
+                  if(event.pointerType==='touch')return;
+                  clearTimeout(shareHoverTimer);
+                  shareHoverTimer=setTimeout(function(){if(sharePopover&&sharePopover.hidden)openShare(false);},90);
+                });
+                shareButton.addEventListener('pointerleave',function(event){
+                  if(event.pointerType==='touch')return;
+                  clearTimeout(shareHoverTimer);
+                  if(sharePopover&&!sharePopover.hidden)scheduleShareClose(180);
+                });
+                shareButton.addEventListener('click',function(event){
+                  event.preventDefault();
+                  clearTimeout(shareHoverTimer);
+                  if(!sharePopover)return;
+                  if(sharePopover.hidden)openShare(true);
+                  else if(!sharePinned)sharePinned=true;
+                  else closeShare();
+                });
+              }
+              if(sharePopover){
+                sharePopover.addEventListener('pointerenter',function(){clearTimeout(shareCloseTimer);});
+                sharePopover.addEventListener('pointerleave',function(event){
+                  if(event.pointerType==='touch')return;
+                  scheduleShareClose(180);
+                });
+              }
+              document.addEventListener('pointerdown',function(event){
+                if(!sharePopover||sharePopover.hidden)return;
+                if(sharePopover.contains(event.target))return;
+                if(shareButton&&shareButton.contains(event.target))return;
+                closeShare();
+              });
+              document.addEventListener('keydown',function(event){
+                if(event.key==='Escape'&&sharePopover&&!sharePopover.hidden){
+                  closeShare();
+                  focusGame();
+                }
+              });
+              window.addEventListener('resize',positionSharePopover);
+              document.addEventListener('fullscreenchange',function(){
+                setTimeout(function(){if(sharePopover&&!sharePopover.hidden)positionSharePopover();},0);
+              });
+              var copyLinkButton=document.getElementById('share-copy-link');
+              if(copyLinkButton)copyLinkButton.addEventListener('click',function(){
+                copyWithToast(location.href,'链接已复制到剪贴板');
+                closeShare();
+                focusGame();
+              });
+              var copyEmbedButton=document.getElementById('share-copy-embed');
+              if(copyEmbedButton)copyEmbedButton.addEventListener('click',function(){
+                copyWithToast(embedSnippet(),'嵌入代码已复制到剪贴板');
+                closeShare();
+                focusGame();
+              });
+              Array.prototype.forEach.call(document.querySelectorAll('[data-platform]'),function(btn){
+                btn.addEventListener('click',function(){
+                  var target=socialShareUrl(btn.getAttribute('data-platform'));
+                  if(target)window.open(target,'_blank','noopener,noreferrer');
+                  closeShare();
+                  focusGame();
+                });
+              });
+              var nativeShareButton=document.getElementById('share-native');
+              var nativeShareSep=document.getElementById('share-native-sep');
+              if(nativeShareButton&&navigator.share){
+                nativeShareButton.hidden=false;
+                if(nativeShareSep)nativeShareSep.hidden=false;
+                nativeShareButton.addEventListener('click',function(){
+                  closeShare();
+                  focusGame();
+                  navigator.share({title:shareTitle+' · OrzMC',url:location.href}).catch(function(){});
+                });
+              }
             })();
             </script>${live.script}
             </body></html>

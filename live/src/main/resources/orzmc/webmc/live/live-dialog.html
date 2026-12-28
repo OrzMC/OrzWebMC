@@ -2,7 +2,7 @@
   <form id="live-form" autocomplete="off">
     <header class="live-head">
       <h2 id="live-title" data-i18n="dialog.start">开始直播</h2>
-      <button type="button" id="live-close" class="live-close" aria-label="关闭">×</button>
+      <button type="button" id="live-close" class="live-close" aria-label="关闭" title="关闭"><svg class="live-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </header>
     <div class="live-body">
       <div class="live-grid-2">
@@ -41,16 +41,36 @@
     </footer>
   </form>
 </dialog>
+<dialog id="live-auth-dialog" class="live-dialog live-auth-dialog" aria-labelledby="live-auth-title">
+  <form id="live-auth-form" autocomplete="off">
+    <header class="live-head">
+      <h2 id="live-auth-title" data-i18n="auth.title">需要直播访问凭据</h2>
+      <button type="button" id="live-auth-close" class="live-close" aria-label="关闭" title="关闭"><svg class="live-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    </header>
+    <div class="live-body">
+      <p class="live-auth-desc" data-i18n="auth.desc">当前页面没有直播访问权限。请输入管理员提供的直播访问凭据后继续。</p>
+      <label class="live-field">
+        <span data-i18n="auth.label">直播访问凭据</span>
+        <input id="live-auth-token" type="password" spellcheck="false" autocapitalize="off" autocomplete="off" data-i18n-ph="auth.placeholder" placeholder="粘贴访问凭据">
+      </label>
+      <p id="live-auth-message" class="live-message" role="status" aria-live="polite"></p>
+    </div>
+    <footer class="live-foot">
+      <button type="button" id="live-auth-cancel" class="bar-button live-btn" data-i18n="btn.cancel">取消</button>
+      <button type="submit" id="live-auth-submit" class="bar-button live-btn primary" data-i18n="auth.submit">验证并继续</button>
+    </footer>
+  </form>
+</dialog>
 <div id="live-diag" class="live-diag" hidden>
   <header class="live-diag-head">
     <span data-i18n="diag.title">直播诊断</span>
     <button type="button" id="live-diag-copy" title="复制到剪贴板" data-i18n="btn.copy">复制</button>
-    <button type="button" id="live-diag-close" title="关闭">×</button>
+    <button type="button" id="live-diag-close" class="live-icon-btn" title="关闭" aria-label="关闭"><svg class="live-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   </header>
   <pre id="live-diag-body">—</pre>
   <div class="live-diag-thumb-wrap">
     <canvas id="live-diag-thumb" width="320" height="180"></canvas>
-    <span data-i18n="diag.thumb">↑ 编码器实际收到的画面（1 秒刷新）</span>
+    <span data-i18n="diag.thumb">编码器实际收到的画面（1 秒刷新）</span>
   </div>
 </div>
 <div id="live-fab" class="live-fab" hidden>

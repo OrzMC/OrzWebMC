@@ -25,6 +25,9 @@ services:
       # WEBMC_ACCESS_TOKEN: "change-me"
       # 可选：默认版本（否则用数据目录里排序最后的版本）
       # WEBMC_DEFAULT_VERSION: "26.3"
+      # 可选：首页常用服务器下拉候选（逗号分隔）与默认选中的服务器地址
+      # WEBMC_SERVER_PRESETS: "wss://dev.jokerhub.cn:18443,wss://play.example.com:443"
+      # WEBMC_DEFAULT_SERVER: "wss://dev.jokerhub.cn:18443"
       # ---- 直播（可选，不配则不注册任何直播路由/按钮）----
       # 推流控制令牌：配了它就自动启用直播；也可复用上面的 WEBMC_ACCESS_TOKEN
       # WEBMC_STREAM_TOKEN: "change-me-live"

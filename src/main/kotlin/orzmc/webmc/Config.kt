@@ -14,6 +14,10 @@ data class Config(
     val accessToken: String?,
     val corsOrigin: String,
     val publicBaseUrl: String?,
+    /** 首页「服务器地址」下拉可选项（常用地址，允许直接输入其它地址）。 */
+    val serverPresets: List<String> = emptyList(),
+    /** 首页「服务器地址」默认值；为空则不预填。 */
+    val defaultServer: String? = null,
     /** 直播配置；null = 未启用（不注册路由、不渲染入口）。 */
     val live: LiveRelayConfig? = null,
 ) {
@@ -21,6 +25,11 @@ data class Config(
         fun fromEnv(): Config {
             val port = env("WEBMC_PORT")?.toIntOrNull() ?: 8300
             val accessToken = env("WEBMC_ACCESS_TOKEN")?.takeIf { it.isNotBlank() }
+            val defaultServer = env("WEBMC_DEFAULT_SERVER")?.trim()?.takeIf { it.isNotBlank() }
+            val serverPresets = buildList {
+                if (defaultServer != null) add(defaultServer)
+                csv("WEBMC_SERVER_PRESETS")?.let { addAll(it) }
+            }.distinct()
             return Config(
                 host = env("WEBMC_HOST") ?: "0.0.0.0",
                 port = port,
@@ -31,6 +40,8 @@ data class Config(
                 accessToken = accessToken,
                 corsOrigin = env("WEBMC_CORS_ORIGIN")?.takeIf { it.isNotBlank() } ?: "*",
                 publicBaseUrl = env("WEBMC_PUBLIC_BASE_URL")?.trimEnd('/')?.takeIf { it.isNotBlank() },
+                serverPresets = serverPresets,
+                defaultServer = defaultServer,
                 live = liveFromEnv(accessToken),
             )
         }

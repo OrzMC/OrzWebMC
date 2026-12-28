@@ -95,6 +95,7 @@ HTML 用 `data-i18n="key"` / `data-i18n-ph="key"` 标注；JS 用 `t('key')`。
 |---|---|---|
 | 按钮 `#live` | ✅ | 点它开播（本模块会加 `.live-launch`，推流中自动隐藏） |
 | 弹窗 `#live-dialog` + 表单 `#live-form` | ✅ | 本模块填充内容 |
+| 凭据弹窗 `#live-auth-dialog` + 表单 `#live-auth-form` | 推荐 | 点击直播按钮时若缺少/无效访问凭据，先在此输入并验证；缺省时退回到开播弹窗报错 |
 | 顶部工具栏（`barSelector`） | 可选 | 全屏时本模块会加 `.live-bar` 并做自动隐藏 |
 | 播放壳（`shellSelector`） | 可选 | 判断全屏状态 |
 

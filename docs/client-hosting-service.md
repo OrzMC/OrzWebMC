@@ -162,6 +162,8 @@ WebMC.reload()
 | `WEBMC_ACCESS_TOKEN` | 空 | 非空则 `/play`、`/embed`、`/client` 需 `?token=` 或 Bearer |
 | `WEBMC_CORS_ORIGIN` | `*` | `/api/versions` 的 CORS |
 | `WEBMC_PUBLIC_BASE_URL` | 空 | API 返回绝对 play/embed URL 时使用 |
+| `WEBMC_SERVER_PRESETS` | 空 | 首页「服务器地址」下拉候选（逗号分隔），如 `wss://dev.jokerhub.cn:18443,wss://example.com:443`；仍可手动输入其它地址 |
+| `WEBMC_DEFAULT_SERVER` | 空 | 首页「服务器地址」默认值（会自动并入下拉候选） |
 | `WEBMC_LIVE_ENABLED` | `auto` | 直播总开关：`auto`（有令牌才开）/ `1` / `0` |
 | `WEBMC_STREAM_TOKEN` | 空 | 推流令牌（不配则复用 `WEBMC_ACCESS_TOKEN`；都没有 = 直播关闭） |
 | `WEBMC_LIVE_PROVIDERS` | 全部 | `bilibili,youtube,x,custom` 子集 |

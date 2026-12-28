@@ -27,7 +27,13 @@ class RoutesTest {
         return root
     }
 
-    private fun cfg(data: Path, token: String? = null, frameAncestors: String = "*") = Config(
+    private fun cfg(
+        data: Path,
+        token: String? = null,
+        frameAncestors: String = "*",
+        serverPresets: List<String> = emptyList(),
+        defaultServer: String? = null,
+    ) = Config(
         host = "127.0.0.1",
         port = 0,
         dataDir = data,
@@ -37,6 +43,8 @@ class RoutesTest {
         accessToken = token,
         corsOrigin = "*",
         publicBaseUrl = null,
+        serverPresets = serverPresets,
+        defaultServer = defaultServer,
     )
 
     @Test
@@ -55,6 +63,11 @@ class RoutesTest {
         assertContains(play.bodyAsText(), "/play/raw?version=26.3")
         assertContains(play.bodyAsText(), "全屏")
         assertContains(play.bodyAsText(), "keyboard-map")
+        assertContains(play.bodyAsText(), "id=\"share\"")
+        assertContains(play.bodyAsText(), "id=\"share-popover\"")
+        assertContains(play.bodyAsText(), "share-copy-link")
+        assertContains(play.bodyAsText(), "/embed?version=26.3")
+        assertContains(play.bodyAsText(), "嵌入代码已复制到剪贴板")
 
         val raw = client.get("/play/raw?version=26.3&server=wss%3A%2F%2Fexample.com")
         assertEquals(HttpStatusCode.OK, raw.status)
@@ -70,6 +83,8 @@ class RoutesTest {
         val root = client.get("/")
         assertEquals(HttpStatusCode.OK, root.status)
         assertContains(root.bodyAsText(), "Test Client")
+        assertFalse(root.bodyAsText().contains("外嵌"))
+        assertFalse(root.bodyAsText().contains("已安装版本"))
 
         val health = client.get("/api/health")
         assertEquals(HttpStatusCode.OK, health.status)
@@ -112,6 +127,32 @@ class RoutesTest {
     }
 
     @Test
+    fun homepageShowsServerPresetsAndDefault() = testApplication {
+        val data = makeData()
+        application {
+            module(
+                cfg(
+                    data,
+                    serverPresets = listOf("wss://dev.jokerhub.cn:18443", "wss://example.com:443"),
+                    defaultServer = "wss://dev.jokerhub.cn:18443",
+                ),
+            )
+        }
+
+        val root = client.get("/")
+        assertEquals(HttpStatusCode.OK, root.status)
+        val body = root.bodyAsText()
+        assertContains(body, "id=\"server-menu\"")
+        assertContains(body, "data-value=\"wss://dev.jokerhub.cn:18443\"")
+        assertContains(body, "data-value=\"wss://example.com:443\"")
+        assertContains(body, "value=\"wss://dev.jokerhub.cn:18443\"")
+        assertContains(body, "id=\"server-toggle\"")
+
+        val other = client.get("/?server=wss%3A%2F%2Fother.example%3A443")
+        assertContains(other.bodyAsText(), "value=\"wss://other.example:443\"")
+    }
+
+    @Test
     fun liveButtonAppearsOnlyWhenEnabled() = testApplication {
         val data = makeData()
         val live = orzmc.webmc.live.LiveRelayConfig(token = "secret")
@@ -121,6 +162,7 @@ class RoutesTest {
         assertEquals(HttpStatusCode.OK, play.status)
         assertContains(play.bodyAsText(), "id=\"live\"")
         assertContains(play.bodyAsText(), "直播")
+        assertContains(play.bodyAsText(), "id=\"live-auth-dialog\"")
         assertContains(play.bodyAsText(), "window.__webmcLive")
         assertContains(play.headers["Permissions-Policy"].orEmpty(), "display-capture")
 
