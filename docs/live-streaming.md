@@ -974,9 +974,9 @@ du -sh webmc-data/logs
 
 ## 17. 发版清单
 
-**当前状态：`0.2.1` 已发布（2026-12-10）** —— X（Twitter）直播 + 一串推流卡顿根因修复；
-tag `v0.2.1` → `image.yml` 推送 `ghcr.io/orzmc/orzmc-webmc:0.2.1`（同时覆盖 `latest`），
-digest `sha256:46d23e8a0418d2d35d761a623bd02abdecb927e17965ed111b9fef687390fffc`；**10 小时 19 分双平台长跑（YouTube + X）验收通过**（详见 §16.5.8）。
+**当前状态：`0.2.2` 已发布（2026-12-29）** —— 首页服务器预设与默认服务器、分享浮层、直播凭据前置校验、移动端适配、项目图标/branding；
+tag `v0.2.2` → `image.yml` 推送 `ghcr.io/orzmc/orzmc-webmc:0.2.2`（同时覆盖 `latest`），
+digest `sha256:ddf40317e1aa9daee12be29b298404501774ff2d5ddfda40ed9eb5af3e6fff52`。上一版 `0.2.1` 的 10 小时 19 分双平台长跑验收见 §16.5.8。
 
 发版按顺序执行：
 

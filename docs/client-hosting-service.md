@@ -176,9 +176,9 @@ WebMC.reload()
 
 ## 5. 运行（Docker，推荐）
 
-> 已发布镜像：`ghcr.io/orzmc/orzmc-webmc:0.2.1`（以及 `latest`），
-> digest `sha256:46d23e8a0418d2d35d761a623bd02abdecb927e17965ed111b9fef687390fffc`
-> （0.2.0 是上一个版本，digest `sha256:61ca18da7f7c2966e184129e03d46f6d3fdbc0eab2af6878a89cf4576645bc10`）。
+> 已发布镜像：`ghcr.io/orzmc/orzmc-webmc:0.2.2`（以及 `latest`），
+> digest `sha256:ddf40317e1aa9daee12be29b298404501774ff2d5ddfda40ed9eb5af3e6fff52`
+> （0.2.1 是上一个版本，digest `sha256:46d23e8a0418d2d35d761a623bd02abdecb927e17965ed111b9fef687390fffc`）。
 > GHCR 包已设为 **public**，可直接 `docker pull`（无需登录）；也可用本仓库
 > `docker-compose.yml` 的 `build: .` 本地构建。
 
@@ -237,7 +237,7 @@ webclient.example.com {
 ```yaml
 services:
   webmc:
-    image: ghcr.io/orzmc/orzmc-webmc:0.2.1
+    image: ghcr.io/orzmc/orzmc-webmc:0.2.2
     restart: unless-stopped
     ports:
       - "127.0.0.1:8300:8300"
